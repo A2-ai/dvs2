@@ -105,7 +105,7 @@ pub fn history(
         .get_audit_entries(&relative)?
         .into_iter()
         .map(|e| {
-            let timestamp = std::time::SystemTime::from(e.timestamp);
+            let timestamp = std::time::SystemTime::try_from(e.timestamp)?;
             let mut value = serde_json::to_value(e)?;
             // The audit log on disk keeps unix seconds
             value["timestamp"] = json!(dvs::operation::rfc3339_ms(timestamp));
