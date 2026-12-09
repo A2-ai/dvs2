@@ -1419,6 +1419,9 @@ mod tests {
         fn switched_branch(&self, name: &str, v1: &[u8], v2: &[u8]) {
             self.add(name, v1);
             let old = self.metadata_bytes(name);
+            // Without a ctime (Windows), the hash cache tells a rewrite by
+            // mtime and size: let the clock tick before a same-size rewrite.
+            std::thread::sleep(std::time::Duration::from_millis(50));
             self.add(name, v2);
             self.set_metadata_bytes(name, &old);
         }

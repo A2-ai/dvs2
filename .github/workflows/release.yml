@@ -3,11 +3,6 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
-  # Temporary: build and package on a pull request that changes this file, to
-  # test the workflow without releasing. Remove once it has run.
-  pull_request:
-    paths:
-      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
