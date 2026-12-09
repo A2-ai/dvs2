@@ -1,6 +1,25 @@
 ---
-title: "dvs availability"
-description: "Check whether content is stored"
+title: dvs availability
+description: Check whether content is stored
 ---
 
-Not written yet. This page will cover: Usage, arguments, options and output of `dvs availability`.
+`dvs availability` tells you whether the storage has the content for the given hashes, without downloading anything. It is mostly useful for scripts and tools; day to day, [`dvs status`](../status/) and [`dvs get`](../get/) are what you want.
+
+## Usage
+```bash
+dvs availability <HASHES>...
+```
+
+`<HASHES>` are BLAKE3 hashes, as found in the metadata files or in the output of `dvs add`.
+
+Each hash is reported as `present`, `absent`, or `unknown` if the storage could not be checked.
+
+## Example
+
+```bash
+dvs availability 8740d70f0076e307d1a9be4b807efda7aa50f5b91d219f098b6a122ed9dc883b
+```
+
+```txt
+present 8740d70f0076e307d1a9be4b807efda7aa50f5b91d219f098b6a122ed9dc883b
+```

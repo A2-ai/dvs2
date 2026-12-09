@@ -1,6 +1,33 @@
 ---
-title: "dvs attach"
-description: "Attach to a project that exists on a dvs server"
+title: dvs attach
+description: Attach to a project that exists on a dvs server
 ---
 
-Not written yet. This page will cover: Usage, arguments, options and output of `dvs attach`.
+`dvs attach` connects the current directory to a project that already exists on a dvs server, by writing the `dvs.toml` file for it. To create a new project on the server, use [`dvs init server`](../init/#dvs-init-server) instead.
+
+You only need it once per repository. If the repository you cloned already has a `dvs.toml`, there is nothing to attach.
+
+## Usage
+```bash
+dvs attach [OPTIONS] <NAME> <URL>
+```
+
+`<NAME>` has to match the name of the project on the server and `<URL>` is the address of the server. You will be asked to log in first if you are not already.
+
+It fails if the directory already has a `dvs.toml`, or if the project does not exist on the server.
+
+### Options
+* `--metadata-folder-name <NAME>` - Use a folder name other than `.dvs` for the metadata files
+
+## Example
+
+```bash
+dvs attach my-analysis https://dvs.example.com
+```
+
+```toml
+# dvs.toml
+[backend]
+name = "my-analysis"
+url = "https://dvs.example.com/"
+```

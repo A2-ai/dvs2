@@ -1,6 +1,29 @@
 ---
-title: "dvs history"
-description: "Show the upload history of files"
+title: dvs history
+description: Show the upload history of files
 ---
 
-Not written yet. This page will cover: Usage, arguments, options and output of `dvs history`.
+`dvs history` lists every version of a file that was added to the storage, newest first: when, by whom, the start of its hash and the message given to `dvs add`.
+
+## Usage
+```bash
+dvs history <PATHS>...
+```
+
+`<PATHS>` are the files to show the history of. They do not need to be present in your working copy. Folders are not accepted.
+
+## Example
+
+```bash
+dvs history data/raw.csv
+```
+
+```txt
++---------------------+-------+--------------+--------------+-----------------+
+| time (UTC)          | user  | path         | blake3       | message         |
++---------------------+-------+--------------+--------------+-----------------+
+| 2026-12-09 14:34:50 | alice | data/raw.csv | 6fd0a4ab83c9 | add subject 3   |
++---------------------+-------+--------------+--------------+-----------------+
+| 2026-12-09 14:12:07 | alice | data/raw.csv | 8d643e6039e9 | initial extract |
++---------------------+-------+--------------+--------------+-----------------+
+```

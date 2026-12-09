@@ -1,6 +1,40 @@
 ---
-title: "Overview and global options"
-description: "The dvs commands and the options every command takes"
+title: Overview and global options
+description: The dvs commands and the options every command takes
 ---
 
-Not written yet. This page will cover: The command list, `--json`, `--emit-events`, `--threads`.
+All the commands can be run from anywhere inside a project, and `dvs <command> --help` shows the options of each one.
+
+### Setting up a project
+
+* [`dvs init`](./init/) - Create a new project, storing the data in a directory or on a dvs server
+* [`dvs attach`](./attach/) - Join a project that already exists on a dvs server
+
+### Working with files
+
+* [`dvs add`](./add/) - Add files to dvs, or update the ones that changed
+* [`dvs get`](./get/) - Retrieve files from the storage
+* [`dvs status`](./status/) - See which tracked files are current, absent or changed
+
+### Looking at a project
+
+* [`dvs info`](./info/) - Show the project configuration
+* [`dvs history`](./history/) - Show the upload history of files
+* [`dvs availability`](./availability/) - Check whether some content is in the storage
+
+### dvs server
+
+* [`dvs login`](./login/) - Log in to a dvs server
+* [`dvs logout`](./login/) - Log out of a dvs server
+
+## Interrupting a command
+
+It is safe to stop `add`, `get` or `status` with Ctrl-C. The file being processed is finished properly, so you never end up with a half-written file, and the remaining ones are skipped. Run the command again to carry on.
+
+## Options
+
+Each command has the following global options:
+
+* `--json` - print the result as JSON. See [JSON output](../reference/json-output/).
+* `--emit-events` - stream progress and results as NDJSON while the command runs. Intended for tools driving `dvs` rather than interactive use. Conflicts with `--json`.
+* `--threads <N>` - the number of threads to use for `add`, `get` and `status`. Leaving it out, or `0`, lets `dvs` pick.

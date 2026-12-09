@@ -1,6 +1,53 @@
 ---
-title: "dvs status"
-description: "Show the status of tracked files"
+title: dvs status
+description: Show the status of tracked files
 ---
 
-Not written yet. This page will cover: Usage, arguments, options and output of `dvs status`.
+`dvs status` compares the tracked files in your working copy with their metadata and tells you which ones are up to date. Files that are not tracked by `dvs` are not listed.
+
+Each file is in one of these states:
+
+* `current` - your file is the tracked version
+* `absent` - the file is tracked but you don't have it. [`dvs get`](../get/) will fetch it
+* `stale` - your file is an older version that you haven't changed, typically after a `git pull`. [`dvs get`](../get/) will update it
+* `modified` - you changed the file since `dvs` last wrote it. [`dvs add`](../add/) it to keep your version
+* `unsynced` - your file differs from the tracked version and `dvs` has no record of having written it, so it can't tell whether it is old or changed
+
+## Usage
+```bash
+dvs status [OPTIONS] [PATHS]...
+```
+
+Without `[PATHS]`, every tracked file of the project is shown. With a directory, only the files directly in it are shown unless `--recursive` is used.
+
+### Options
+* `--recursive` (`-r`) - Include the files in subdirectories of the given directories
+* `--glob <GLOB>` (`-g`) - Only include the tracked files matching this glob, e.g. `'*.csv'`. Quote it so that your shell does not expand it. Cannot be used with `--recursive`
+* `--current`, `--absent`, `--stale`, `--modified`, `--unsynced` - Only show the files in that state. They can be combined
+* `--with-metadata` - Also show the hash, who added the file and when, the compression and the message
+
+## Examples
+
+```bash
+dvs status
+```
+
+```txt
++---------------------+----------+------+
+| path                | status   | size |
++---------------------+----------+------+
+| data/derived/pk.csv | modified | 11 B |
++---------------------+----------+------+
+| data/raw.csv        | absent   | 20 B |
++---------------------+----------+------+
+
+Checked 2
+```
+
+The size is the one of the tracked version.
+
+Only the files that need a `dvs get`:
+
+```bash
+dvs status --absent --stale
+```

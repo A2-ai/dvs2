@@ -1,6 +1,35 @@
 ---
-title: "dvs login & dvs logout"
-description: "Log in to and out of a dvs server"
+title: dvs login & dvs logout
+description: Log in to and out of a dvs server
 ---
 
-Not written yet. This page will cover: Usage and output of `dvs login` and `dvs logout`.
+These two commands are only needed for projects stored on a [dvs server](../../guides/server/).
+
+## dvs login
+
+```bash
+dvs login [URL]
+```
+
+Without `[URL]`, it logs you in to the server of the current project. Pass the URL to log in to a server from outside of a project.
+
+`dvs login` prints a link and a code, and waits for you to approve the login in a browser:
+
+```txt
+Go to https://dvs.example.com/... and enter the code ABCD-1234
+You are now logged in!
+```
+
+The login is saved in your user configuration directory (`~/.config/dvs/credentials.json` on Linux and macOS), so it is shared by all the projects using that server. It expires after a while, at which point commands will ask you to run `dvs login` again.
+
+## dvs logout
+
+```bash
+dvs logout
+```
+
+Logs you out of the server of the current project.
+
+```txt
+Logged out successfully
+```

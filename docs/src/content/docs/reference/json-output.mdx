@@ -1,6 +1,124 @@
 ---
-title: "JSON output"
-description: "The output of --json and --emit-events, and the exit codes"
+title: JSON output
+description: The output of --json and --emit-events, and the exit codes
 ---
 
-Not written yet. This page will cover: The result document, the event stream, exit codes and error codes.
+Every command accepts `--json` to print its result as a single JSON document on stdout instead of the usual text. This is what you want when calling `dvs` from a script or another tool.
+
+Errors are reported in the JSON as well, so always check both the document and the exit code. Anything printed on stderr is for humans and should not be parsed.
+
+## The result
+
+```bash
+dvs add data/raw.csv -m "initial extract" --json
+```
+
+```json
+{
+  "v": 1,
+  "command": "add",
+  "outcome": "complete",
+  "dry_run": false,
+  "error": null,
+  "counts": { "total": 1, "succeeded": 1, "failed": 0, "cancelled": 0 },
+  "bytes": { "total": 20, "to_transfer": 20, "already_stored": 0, "transferred": 20 },
+  "files": [
+    {
+      "path": "data/raw.csv",
+      "outcome": "copied",
+      "hash": "8d643e6039e9b1a80e3edcb94e80371fb540bf5c7444003d0275a1167ed60aca",
+      "size": 20,
+      "stored_size": 29,
+      "duration_ms": 2,
+      "code": null,
+      "message": null,
+      "hint": null
+    }
+  ],
+  "started_at": "2026-12-09T16:26:46.820Z",
+  "finished_at": "2026-12-09T16:26:46.823Z",
+  "duration_ms": 3
+}
+```
+
+The fields shared by all the commands:
+
+* `v` - The version of this format, currently `1`
+* `command` - The command that ran
+* `outcome` - `complete`, `partial` if some files failed, `failed` or `cancelled`. `dvs get` can also be `aborted` when it stopped because of local changes
+* `dry_run` - Whether it was a `--dry-run`
+* `error` - `null`, or the error that stopped the whole command
+* `started_at`, `finished_at`, `duration_ms` - When it ran and for how long
+
+`add`, `get`, `status`, `availability` and `history` also have `files`, with one entry per file, and `counts`. The entries depend on the command but always have a `code`, a `message` and a `hint`, which are `null` unless something went wrong with that file. Fields that do not apply are `null` rather than missing.
+
+New fields may be added over time, so ignore the ones you do not know.
+
+## Errors
+
+An error has a `code` meant for programs, a `message` meant for people and sometimes a `hint` on what to try next. Rely on the code: the messages can change.
+
+```json
+{
+  "v": 1,
+  "command": "status",
+  "outcome": "failed",
+  "error": { "code": "not_in_project", "message": "Not in a DVS repository", "hint": null },
+  "files": [],
+  ...
+}
+```
+
+The codes you are most likely to see:
+
+| Code | Meaning |
+|---|---|
+| `not_in_project` | No `dvs.toml` was found |
+| `invalid_arguments` | The command line is not valid |
+| `invalid_configuration` | `dvs.toml` or an environment variable is not valid |
+| `no_files_selected` | Nothing matched the given paths or glob |
+| `auth_required` | You are not logged in to the dvs server |
+| `auth_expired` | Your login expired, run `dvs login` |
+| `access_denied` | You do not have access to the project |
+| `server_unavailable` | The dvs server could not be reached |
+| `project_not_found` | The project does not exist on the dvs server |
+| `local_changes`, `unknown_local` | `dvs get` found a file with local changes |
+| `not_tracked` | The file is not tracked by `dvs` |
+| `io_error` | A file could not be read or written |
+| `cancelled` | The command was interrupted before it got to that file |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success |
+| `1` | The command failed, or some files did |
+| `2` | Invalid arguments or configuration |
+| `3` | `dvs get` only: stopped because of local changes, nothing was changed |
+| `130` | Cancelled, for example with Ctrl-C |
+
+## Events
+
+`--emit-events` is for tools that want to show progress while a command runs. Instead of one document at the end, `dvs` prints one JSON object per line as things happen:
+
+```json
+{"type":"operation_started","command":"get","seq":0,...}
+{"type":"operation_planned","files_total":1,"bytes_total":20,"seq":1,...}
+{"type":"transfer_started","path":"data/raw.csv","total_bytes":20,"seq":2,...}
+{"type":"transfer_finished","path":"data/raw.csv","bytes":20,"success":true,"seq":3,...}
+{"type":"file_result","result":{"path":"data/raw.csv","action":"restored",...},"seq":4,...}
+{"type":"operation_finished","exit_code":0,"result":{...},"seq":6,...}
+```
+
+The events are:
+
+* `operation_started` - The command started
+* `waiting_for_auth` - A login is needed, with the link and the code to show to the user
+* `operation_planned` - How many files and bytes there are to process
+* `hash_started`, `hash_finished` - A file is being hashed
+* `transfer_started`, `transfer_progress`, `transfer_finished` - A file is being uploaded or downloaded
+* `file_result` - A file is done. `result` is the same as its entry in the `files` of `--json`
+* `operation_progress` - The files and bytes done so far
+* `operation_finished` - Always last. `result` is the `--json` document without its `files`
+
+Every event also has a `seq` number, a timestamp and an `operation_id`.

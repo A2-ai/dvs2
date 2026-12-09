@@ -1,6 +1,49 @@
 ---
-title: "dvs add"
-description: "Add files to dvs"
+title: dvs add
+description: Add files to dvs
 ---
 
-Not written yet. This page will cover: Usage, arguments, options and output of `dvs add`.
+`dvs add` copies files to the storage and writes their metadata files, which you then commit. Use it for new files as well as for tracked files that changed. Files that are already tracked and unchanged are left alone.
+
+It also adds each file to a `.gitignore` in its folder, so that the data itself stays out of Git.
+
+## Usage
+```bash
+dvs add [OPTIONS] [PATHS]...
+```
+
+`[PATHS]` are the files to add. A directory is only accepted together with `--glob`. If any of the paths is not valid, for example a file that does not exist, nothing is added.
+
+### Options
+* `--glob <GLOB>` - Add the files matching this glob, searching from the given directories or from the current one if there are none. Quote it so that your shell does not expand it
+* `--message <MESSAGE>` (`-m`) - An optional message to record with the files
+* `--dry-run` - Show what would be added without changing anything
+
+In a glob, `*` does not cross directories: `*.csv` matches `a.csv` but not `sub/a.csv`. Use `**/*.csv` to match at any depth.
+
+## Examples
+
+Adding a file with a message:
+
+```bash
+dvs add data/raw.csv -m "initial extract"
+```
+
+```txt
+Added: data/raw.csv [20 B] --> saved [29 B] as 8d643e6039e9b1a80e3edcb94e80371fb540bf5c7444003d0275a1167ed60aca
+
+Added 1
+```
+
+Checking what a glob would add:
+
+```bash
+dvs add data --glob '**/*.csv' --dry-run
+```
+
+```txt
+To add: data/derived/pk.csv [11 B] as b2e236e974dc4bb18019f485b833787abeff588c743e7e44368cd3b26f2f6991
+Unchanged: data/raw.csv [20 B] already tracked
+
+Would add 1, 1 unchanged
+```
