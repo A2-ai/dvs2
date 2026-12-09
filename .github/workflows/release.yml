@@ -3,10 +3,19 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  # Temporary: build and package on a pull request that changes this file, to
+  # test the workflow without releasing. Remove once it has run.
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  # The tag in the archive names. A run that is not for a tag packages as "dev".
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
 
 jobs:
   Build-Binaries:
@@ -50,30 +59,77 @@ jobs:
           if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
             export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
           fi
-          cargo build --workspace --release --target ${{ matrix.target }}
+          cargo build -p dvs-cli --release --target ${{ matrix.target }}
 
       - name: Smoke-test built binary
         if: matrix.target == 'x86_64-unknown-linux-gnu'  # only native target
         run: ./target/${{ matrix.target }}/release/dvs --version
 
-      - name: Prepare binary for upload
+      - name: Archive
         run: |
-          mkdir -p artifacts
-          cp target/${{ matrix.target }}/release/dvs artifacts/dvs-${{ matrix.target }}
+          tar -czf dvs-${{ env.VERSION }}-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release dvs
 
-      - name: Upload binary artifact
+      - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.target }}
-          path: artifacts/dvs-${{ matrix.target }}
+          path: dvs-${{ env.VERSION }}-${{ matrix.target }}.tar.gz
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
+
+  # macOS and Windows build on GitHub's runners
+  Build-Binaries-Hosted:
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cargo build
+        run: cargo build -p dvs-cli --release --target ${{ matrix.target }}
+
+      - name: Smoke-test built binary
+        shell: bash
+        run: ./target/${{ matrix.target }}/release/dvs --version
+
+      - name: Archive (UNIX)
+        if: ${{ ! startsWith(matrix.runner, 'windows') }}
+        run: |
+          tar -czf dvs-${{ env.VERSION }}-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release dvs
+
+      - name: Archive (Windows)
+        if: ${{ startsWith(matrix.runner, 'windows') }}
+        run: |
+          Compress-Archive target/${{ matrix.target }}/release/dvs.exe dvs-${{ env.VERSION }}-${{ matrix.target }}.zip
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.target }}
+          path: dvs-${{ env.VERSION }}-${{ matrix.target }}.*
+          if-no-files-found: error
+          retention-days: 7
 
   # Stage 2: Create GitHub Release with all artifacts
   Create-Release:
-    needs: [Build-Binaries]
+    needs: [Build-Binaries, Build-Binaries-Hosted]
     runs-on: ubuntu-latest
-    # Guard for workflow_dispatch (manual) runs — only release on tag pushes, never on dispatch.
+    # Guard for manual and pull request runs — only release on tag pushes.
     if: ${{ github.ref_type == 'tag' }}
     permissions:
       contents: write
@@ -82,12 +138,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set version
-        id: version
-        run: |
-          VERSION=$(echo "${{ github.ref_name }}" | sed 's/^v//')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -95,27 +145,10 @@ jobs:
           path: ./release-assets
           merge-multiple: true
 
-      - name: Create tarballs
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          cd release-assets
-
-          # Create tarball for x86_64 (amd64)
-          mkdir -p dvs_temp_x86_64
-          cp dvs-x86_64-unknown-linux-gnu dvs_temp_x86_64/dvs
-          chmod +x dvs_temp_x86_64/dvs
-          tar -czf "dvs_${VERSION}_linux_amd64.tar.gz" -C dvs_temp_x86_64 dvs
-
-          # Clean up temp directories and raw binaries
-          rm -rf dvs_temp_* dvs-*-unknown-linux-gnu
-
-          # List final artifacts
-          ls -lah
-
       - name: Generate checksums
         run: |
           cd release-assets
-          sha256sum *.tar.gz > checksums.txt
+          sha256sum *.tar.gz *.zip > checksums.txt
           cat checksums.txt
 
       - name: Create GitHub Release
@@ -123,18 +156,19 @@ jobs:
         with:
           name: ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
-          draft: true
           generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
             Welcome to release ${{ github.ref_name }} of dvs!
 
             **Available packages:**
-            - `dvs_${{ steps.version.outputs.version }}_linux_amd64.tar.gz` - Tarball for x86_64
+            - `dvs-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz` - Linux, x86_64
+            - `dvs-${{ github.ref_name }}-aarch64-apple-darwin.tar.gz` - macOS, Apple silicon
+            - `dvs-${{ github.ref_name }}-x86_64-pc-windows-msvc.zip` - Windows, x86_64
 
             **Installation (Generic Linux - tar.gz):**
             ```bash
-            tar -xzf dvs_${{ steps.version.outputs.version }}_linux_amd64.tar.gz
+            tar -xzf dvs-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz
             sudo mv dvs /usr/local/bin/
             ```
 
