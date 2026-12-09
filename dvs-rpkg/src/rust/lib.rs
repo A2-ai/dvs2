@@ -414,8 +414,22 @@ pub(crate) fn dvs_audit_log(
     }
     // The log keeps unix seconds. Report them as POSIXct, as the CLI reports
     // RFC 3339 times. Rooted until the frame holds the column.
-    let timestamp = Preserved::new(entries.iter().map(|e| e.timestamp).collect::<Vec<_>>());
+    let timestamp = Preserved::new(
+        entries
+            .iter()
+            .map(|e| r_timestamp(e.timestamp.as_nanosecond()))
+            .collect::<Vec<_>>(),
+    );
     Ok(frame.with_column("timestamp", timestamp.as_sexp()))
+}
+
+/// A dvs timestamp, given as nanoseconds since the unix epoch, as the
+/// `Timestamp` that miniextendr turns into POSIXct. dvs uses jiff 1 and
+/// miniextendr jiff 0.2, so the two `Timestamp` types differ. Both cover the
+/// same range, so the conversion cannot fail.
+fn r_timestamp(nanoseconds: i128) -> miniextendr_api::jiff::Timestamp {
+    miniextendr_api::jiff::Timestamp::from_nanosecond(nanoseconds)
+        .expect("a jiff 1 timestamp is in the range of a jiff 0.2 timestamp")
 }
 
 // region: status rows
@@ -463,7 +477,7 @@ impl From<&dvs::StatusFacts> for StatusRow {
             message: metadata.and_then(|m| m.message.clone()),
             code: code.map(|c| c.as_str().to_string()),
             error: error.clone(),
-            add_time: metadata.map(|m| m.add_time),
+            add_time: metadata.map(|m| r_timestamp(m.add_time.as_nanosecond())),
         }
     }
 }
