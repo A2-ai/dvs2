@@ -1,0 +1,38 @@
+---
+title: dvs info
+description: Show the project configuration
+---
+
+`dvs info` shows how the current project is set up: where the data is stored, the compression, and what [`dvs get`](../get/) does with local changes. For a project on a dvs server, it also shows who you are logged in as and your access to the project.
+
+## Usage
+```bash
+dvs info
+```
+
+## Examples
+
+A project storing its data in a directory:
+
+```txt
+dvs 0.5.2
+backend     local
+storage     /shared/dvs/my-analysis
+compression zstd
+on_conflict abort (default)
+```
+
+A project on a dvs server:
+
+```txt
+dvs 0.5.2
+backend     server
+project     my-analysis (write)
+server      https://dvs.example.com/
+user        alice (alice@example.com)
+groups      my-team
+compression set by the server
+on_conflict abort (default)
+```
+
+If you are not logged in, the `user` line tells you to run `dvs login`.

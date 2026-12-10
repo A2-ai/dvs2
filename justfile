@@ -37,8 +37,8 @@ fmt *args:
 check *args:
     cargo check {{args}}
 
-doc *args:
-    cargo doc --no-deps {{args}}
+docs:
+    cd docs && npm run dev
 
 # Check for std::fs usage (allow Permissions/Metadata types)
 check-std-fs:

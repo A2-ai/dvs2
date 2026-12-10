@@ -1,0 +1,22 @@
+---
+title: Installation
+description: How to install dvs across systems
+---
+
+These commands should be run in terminal/powershell to install `dvs`.
+
+## From the [GitHub releases page](https://github.com/A2-ai/dvs2/releases/latest).
+
+### Unix-like systems (Linux, macOS)
+```shell
+curl -sSL https://raw.githubusercontent.com/A2-ai/dvs2/refs/heads/main/scripts/install.sh | bash
+dvs --version
+```
+
+### Windows
+For now, you can download the `x86_64-pc-windows-msvc` zip archive from the [GitHub releases page](https://github.com/A2-ai/dvs2/releases/latest)
+and extract it to a directory of your choice. Then add the `dvs` binary to your PATH.
+```powershell
+$env:Path += ";C:\path\to\dvs"
+.\dvs.exe --version
+```

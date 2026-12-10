@@ -1,0 +1,66 @@
+---
+title: Using a dvs server
+description: Create or join a project on a dvs server
+---
+
+Instead of a shared directory, the data can be stored on a dvs server (not open-source).
+Once the project is set up, `dvs add`, `dvs get` and the other commands work exactly the same way. The only new thing is that you need to be logged in.
+
+## Create a project
+
+```sh
+dvs init server my-project https://dvs.example.com --group my-team
+```
+
+This creates the project on the server and writes the `dvs.toml` file. `--group` is the group used for the project's permissions.
+
+If you are not logged in to that server yet, `dvs` asks you to do it first (see below).
+
+## Join an existing project
+
+If the repository already has a `dvs.toml`, there is nothing to set up. Clone it, run `dvs login` and you can `dvs get` the files.
+
+If the project was created on the server but the repository has no `dvs.toml` yet, use `attach` to write it:
+
+```sh
+dvs attach my-project https://dvs.example.com
+```
+
+## Log in
+
+`dvs login` gives you a link and a code:
+
+```txt
+Go to https://dvs.example.com/... and enter the code ABCD-1234
+```
+
+Open the link in a browser, enter the code, and the command finishes on its own:
+
+```txt
+You are now logged in!
+```
+
+Inside a project, `dvs login` uses the server from `dvs.toml`. Outside of one, pass the URL: `dvs login https://dvs.example.com`.
+
+Logins expire. When that happens, commands fail with:
+
+```txt
+Your login is no longer valid, run `dvs login`
+```
+
+`dvs logout` logs you out of the project's server.
+
+## Check your access
+
+`dvs info` shows which server the project uses, who you are logged in as and your access to the project:
+
+```txt
+dvs 0.5.2
+backend     server
+project     my-project (write)
+server      https://dvs.example.com/
+user        alice (alice@example.com)
+groups      my-team
+compression set by the server
+on_conflict abort (default)
+```

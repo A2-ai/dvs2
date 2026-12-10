@@ -1,0 +1,57 @@
+---
+title: dvs get
+description: Retrieve files from storage
+---
+
+`dvs get` brings the files in your working copy in line with their metadata: it restores the ones that are missing and updates the ones that are out of date. Files that are already current are left alone.
+
+It never replaces a file that you changed yourself unless you ask for it. By default it stops without changing anything if it finds one, see [handling local changes](../../guides/local-changes/).
+
+## Usage
+```bash
+dvs get [OPTIONS] [PATHS]...
+```
+
+`[PATHS]` are the tracked files or directories to retrieve. At least a path or `--glob` is required. With a directory, only the files directly in it are retrieved unless `--recursive` is used.
+
+### Options
+* `--glob <GLOB>` (`-g`) - Only retrieve the tracked files matching this glob, e.g. `'*.csv'`. Quote it so that your shell does not expand it. Cannot be used with `--recursive`
+* `--recursive` (`-r`) - Include the files in subdirectories of the given directories
+* `--dry-run` - Show what would be retrieved without changing anything
+* `--on-conflict <POLICY>` - What to do with files that have local changes:
+    * `abort` - change nothing (default)
+    * `skip` - leave them and get the rest
+    * `overwrite` - replace them
+* `--force` (`-f`) - Replace files that have local changes. Same as `--on-conflict overwrite`
+
+The default for `--on-conflict` can be changed with the `DVS_GET_ON_CONFLICT` environment variable or in `dvs.toml`.
+
+## Examples
+
+Getting one file:
+
+```bash
+dvs get data/raw.csv
+```
+
+```txt
+restored      data/raw.csv  20 B
+
+Restored 1
+```
+
+Getting every tracked file of the project:
+
+```bash
+dvs get --glob '**/*'
+```
+
+Seeing what updating a whole folder would do, before doing it:
+
+```bash
+dvs get data -r --dry-run
+```
+
+## Exit codes
+
+`dvs get` exits with `0` when it did what was asked, `3` when it stopped because of local changes and `1` for any other failure.

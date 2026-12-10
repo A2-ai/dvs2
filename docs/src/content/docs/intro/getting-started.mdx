@@ -1,0 +1,84 @@
+---
+title: Getting started
+description: Track a file, share it and restore it
+---
+
+`dvs` keeps your data files out of Git while still versioning them with it. The data goes to a storage location, and Git only tracks a small metadata file for each one.
+
+Let's walk through it with a Git repository and a shared directory that your team can access for the local `dvs` setup.
+
+## Create a project
+
+From the root of your repository, tell `dvs` where to store the data. It has to be outside of the repository.
+
+```sh
+dvs init local /shared/dvs/my-analysis
+```
+
+This creates a `dvs.toml` file with the project configuration.
+
+## Add a file
+
+```sh
+dvs add data/raw.csv -m "initial extract"
+```
+
+The file is copied to the storage and `dvs` writes its metadata to `.dvs/data/raw.csv.dvs`. It also adds the file to a `.gitignore` next to it so the data itself never ends up in Git.
+
+Commit the result:
+
+```sh
+git add dvs.toml .dvs data/.gitignore
+git commit -m "Track data/raw.csv with dvs"
+```
+
+## Get the files
+
+Someone cloning the repository gets the metadata but not the data. `dvs status` will show the file as `absent`:
+
+```txt
++--------------+--------+------+
+| path         | status | size |
++--------------+--------+------+
+| data/raw.csv | absent | 20 B |
++--------------+--------+------+
+```
+
+`dvs get` fetches it from the storage:
+
+```sh
+dvs get data/raw.csv
+# or everything from the repo at once via globbing (don't forget the quotes!)
+dvs get --glob '**/*'
+```
+
+## Update a file
+
+After changing a tracked file, `dvs status` shows it as `modified`. Add it again and commit the updated metadata:
+
+```sh
+dvs add data/raw.csv -m "add subject 3"
+git commit -am "Update raw.csv"
+```
+
+When your teammates pull that commit, their copy is now `stale`: the metadata moved on but the file didn't. Running `dvs get` again brings it up to date. The same applies after switching branches.
+
+If they had edited the file themselves, `dvs get` will refuse to overwrite it and tell them what to do. See [handling local changes](../../guides/local-changes/).
+
+## See the history
+
+```sh
+dvs history data/raw.csv
+```
+
+```txt
++---------------------+-------+--------------+--------------+-----------------+
+| time (UTC)          | user  | path         | blake3       | message         |
++---------------------+-------+--------------+--------------+-----------------+
+| 2026-12-09 14:34:50 | alice | data/raw.csv | 6fd0a4ab83c9 | add subject 3   |
++---------------------+-------+--------------+--------------+-----------------+
+| 2026-12-09 14:12:07 | alice | data/raw.csv | 8d643e6039e9 | initial extract |
++---------------------+-------+--------------+--------------+-----------------+
+```
+
+That's most of what you need day to day. The [commands](../../commands/) section has the details of each command, and if your data lives on a dvs server rather than a shared directory, have a look at [using a dvs server](../../guides/server/).

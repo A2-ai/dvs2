@@ -1,0 +1,62 @@
+---
+title: dvs init
+description: Start a new dvs project
+---
+
+`dvs init` creates a new project in the current directory: it writes the `dvs.toml` configuration file and sets up the storage. There are two kinds of storage, each with its own subcommand.
+
+It fails if the directory already has a `dvs.toml`.
+
+## dvs init local
+
+Store the data in a directory, such as a shared drive.
+
+```bash
+dvs init local [OPTIONS] <PATH>
+```
+
+`<PATH>` is where the data will be stored. It is created if needed and cannot be inside the repository.
+
+### Options
+* `--root-dir <ROOT_DIR>` - Create the project in that directory instead of the current one
+* `--metadata-folder-name <NAME>` - Use a folder name other than `.dvs` for the metadata files
+* `--group <GROUP>` - The Unix group to set on the storage directory and files. Defaults to your primary group
+* `--no-compression` - Do not compress the stored files. They are compressed with zstd by default
+
+### Example
+
+```bash
+dvs init local /shared/dvs/my-analysis --group my-team
+```
+
+```toml
+# dvs.toml
+compression = "zstd"
+
+[backend]
+path = "/shared/dvs/my-analysis"
+group = "my-team"
+```
+
+## dvs init server
+
+Store the data on a dvs server. See [using a dvs server](../../guides/server/).
+
+```bash
+dvs init server [OPTIONS] --group <GROUP> <NAME> <URL>
+```
+
+`<NAME>` is the name of the project to create on the server and `<URL>` the address of the server. You will be asked to log in first if you are not already.
+
+To use a project that already exists on the server, see [`dvs attach`](../attach/).
+
+### Options
+* `--group <GROUP>` - The group to use for the project's permissions. Required
+* `--metadata-folder-name <NAME>` - Use a folder name other than `.dvs` for the metadata files
+* `--no-compression` - Do not compress the stored files. They are compressed with zstd by default
+
+### Example
+
+```bash
+dvs init server my-analysis https://dvs.example.com --group my-team
+```

@@ -1,0 +1,50 @@
+---
+title: Configuration
+description: dvs.toml and the environment variables dvs reads
+---
+
+## dvs.toml
+
+A project is configured by the `dvs.toml` file at its root. It is written by [`dvs init`](../../commands/init/) or [`dvs attach`](../../commands/attach/), should be committed, and can be edited by hand.
+
+Here is a file with every option. The ones that are commented out show their default value.
+
+```toml
+# How new files are compressed in the storage: "zstd" or "none".
+# Changing it does not affect the files that were already added.
+# Not used for a project on a dvs server, where the server decides.
+# compression = "zstd"
+
+# The folder holding the metadata files.
+# metadata_folder_name = ".dvs"
+
+# Where the data is stored. Either a directory...
+[backend]
+# The directory, outside of the repository
+path = "/shared/dvs/my-analysis"
+# The Unix group set on the storage directory and files
+group = "my-team"
+
+# ...or a dvs server
+# [backend]
+# The name of the project on the server
+# name = "my-analysis"
+# The address of the server
+# url = "https://dvs.example.com/"
+
+[get]
+# What `dvs get` does with files that have local changes: "abort" or "skip".
+# "overwrite" is not allowed here, use `dvs get --force` instead.
+# on_conflict = "abort"
+
+[cli]
+# The CLI shows a progress bar for files larger than this size.
+# progress_threshold = "500MB"
+```
+
+## Environment variables
+
+* `DVS_GET_ON_CONFLICT` - What `dvs get` does with files that have local changes: `abort`, `skip` or `overwrite`. It wins over `dvs.toml`, and `--on-conflict` wins over it
+* `DVS_NUM_THREADS` - The number of threads used by `add`, `get` and `status`, at most 32. By default `dvs` uses 4 per CPU, up to 16. `--threads` wins over it
+* `DVS_INSECURE` - Set it to `1` or `true` to skip the verification of the server's TLS certificate. `dvs` already trusts the certificates of your operating system, so this should only be needed for testing
+* `RUST_LOG` - Set it to `debug` to get more details on what the CLI is doing

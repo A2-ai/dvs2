@@ -1,0 +1,54 @@
+---
+title: How dvs works
+description: Metadata files in Git, content in storage
+---
+
+Git is not great with large files, and some data should not be in a repository at all. `dvs` splits each data file in two: the content goes to a storage location and a small metadata file describing it goes in Git.
+
+Git and `dvs` each move a different thing. Git carries the metadata between clones, and `dvs` uses the hash in it to find the right content in the storage.
+
+## Projects
+
+A project is the folder containing the `dvs.toml` file. `dvs` looks for it in the current directory and then in its parents, so you can run commands from any subfolder. A repository can have more than one project, for example if some of the data has to be stored somewhere else.
+
+## Metadata files
+
+Every tracked file has a metadata file in the `.dvs` folder at the root of the project, at the same relative path. For `data/raw.csv` that is `.dvs/data/raw.csv.dvs`:
+
+```json
+{
+  "hashes": {
+    "blake3": "8d643e6039e9b1a80e3edcb94e80371fb540bf5c7444003d0275a1167ed60aca"
+  },
+  "size": 20,
+  "created_by": "alice",
+  "add_time": "2026-12-09T14:12:07.743680671Z",
+  "compression": "zstd",
+  "message": "initial extract"
+}
+```
+
+These are the files you commit. Checking out an older commit or another branch gives you the metadata as it was there, and `dvs get` fetches the matching content.
+
+The data file itself must stay out of Git, so `dvs add` also adds it to a `.gitignore` in the same folder.
+
+## Removing a file
+
+There is no command to stop tracking a file. Delete its metadata file and commit:
+
+```sh
+rm .dvs/data/raw.csv.dvs
+git commit -am "Stop tracking raw.csv"
+```
+
+`dvs` forgets about the file from that commit on. Your copy of the data is not touched, and neither is its line in the `.gitignore`: remove them yourself if you no longer need them.
+
+## Storage
+
+The storage is either a directory, typically on a shared drive, or a dvs server. Either way the content is stored under its hash, so two files with the same content are only stored once, whatever they are called.
+
+Files are compressed with zstd by default. Every `dvs add` is also recorded in the storage, which is what `dvs history` reads.
+
+When you run `dvs get`, the content is checked against the hash before it replaces anything, so a corrupted or incomplete download never ends up in your working copy.
+
+Nothing is ever deleted from the storage. Any version that was added can be retrieved again by going back to the commit that has its metadata.

@@ -1,0 +1,41 @@
+---
+title: Welcome to dvs
+description: Version large or sensitive files under Git without storing their content in Git
+template: doc
+tableOfContents: false
+hero:
+  tagline: "Version large or sensitive files with Git, without putting them in Git"
+  actions:
+    - text: Getting Started
+      link: intro/getting-started/
+      icon: right-arrow
+    - text: Install dvs
+      link: intro/installation/
+      icon: download
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+	<Card title="Getting Started" icon="pencil">
+		<a href="intro/installation/">Installing `dvs`</a> and <a href="intro/getting-started/">your first project</a>
+	</Card>
+	<Card title="How it works" icon="open-book">
+		<a href="intro/how-it-works/">Metadata in Git, data in the storage</a>
+	</Card>
+	<Card title="Commands" icon="setting">
+		<a href="commands/">The commands to work with your dvs project</a>
+	</Card>
+	<Card title="Configuration" icon="document">
+		<a href="reference/configuration/">The `dvs.toml` file and environment variables</a>
+	</Card>
+</CardGrid>
+
+# What is `dvs`?
+
+`dvs` (Data Version System) lets a team version data files alongside their code without storing them in Git. This is useful for files that are too large for a repository, or too sensitive to be pushed to one.
+
+`dvs add` copies a file to a storage location, a shared directory or a dvs server, and writes a small metadata file that you commit. `dvs get` restores the file from the storage in any clone of the repository.
+
+Since the metadata is versioned by Git, the data follows your branches and your history: check out an old commit, run `dvs get`, and you have the data as it was at the time.

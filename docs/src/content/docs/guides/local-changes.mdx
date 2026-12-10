@@ -1,0 +1,63 @@
+---
+title: Handling local changes
+description: What to do when dvs get refuses to replace a file
+---
+
+`dvs get` will happily replace a file that it put there itself, for example after a `git pull` or a branch switch. It will not replace a file that you changed, since that would lose your work.
+
+When that happens, nothing is changed at all and `dvs` tells you which files are in the way:
+
+```txt
+not run       data/derived/pk.csv  local changes since dvs last wrote this file
+
+Aborted, nothing changed: 1 file has local changes
+on_conflict = abort (default)
+  keep your version:         dvs add data/derived/pk.csv   (makes it the tracked version)
+  take the tracked version:  dvs get --force data/derived/pk.csv   (replaces yours; copy it first to keep both)
+```
+
+You get the same result for a file that `dvs` has no record of, such as one you copied there by hand.
+
+## Keep your version
+
+Add it. Your file becomes the tracked version:
+
+```sh
+dvs add data/derived/pk.csv
+```
+
+## Take the tracked version
+
+Use `--force` to replace your file. Your changes are lost, so copy the file somewhere first if you want to keep both.
+
+```sh
+dvs get --force data/derived/pk.csv
+```
+
+## Leave it for later
+
+`--on-conflict skip` gets all the other files and leaves the ones with local changes alone:
+
+```sh
+dvs get data -r --on-conflict skip
+```
+
+```txt
+skipped       data/derived/pk.csv  local changes since dvs last wrote this file
+
+Partial: 1 already current, skipped 1
+on_conflict = skip (argument)
+```
+
+## Changing the default
+
+By default `dvs get` aborts. To skip instead, either set it for the project in `dvs.toml`:
+
+```toml
+[get]
+on_conflict = "skip"
+```
+
+or for yourself with the `DVS_GET_ON_CONFLICT` environment variable. The command line flag wins over the environment variable, which wins over `dvs.toml`.
+
+`overwrite` is not allowed in `dvs.toml`: a file committed to the repository should not be able to discard someone's local changes.
