@@ -1,0 +1,60 @@
+---
+title: dvs fetch
+description: Get an earlier version of a file without replacing the current one
+---
+
+`dvs fetch` writes an earlier version of a file to the `.dvs-scratchpad` folder at the root of the project, so that you can look at it or compare it with the current one.
+
+Your working file and its metadata are not touched. To bring a working file in line with its metadata, use [`dvs get`](../get/) instead.
+
+## Usage
+```bash
+dvs fetch --hash <HASH> <PATH>
+```
+
+`<PATH>` is the file, as it was added to `dvs`. It does not need to be present in your working copy.
+
+### Options
+* `--hash <HASH>` - The hash of the version to fetch, or at least its first 12 characters. [`dvs history`](../history/) lists the versions of a file with the start of their hashes
+
+## Where the file is written
+
+The version is written to `.dvs-scratchpad/<first 12 characters of the hash>/<path>`, where the path is the one from the root of the project. Each version gets its own folder, so several versions of the same file can sit side by side. The path `dvs fetch` prints is relative to the folder you ran it from.
+
+Fetching a version that is already there downloads nothing. If the copy was edited since, it is replaced by the stored version.
+
+The scratchpad has its own `.gitignore`, so nothing in it shows up in Git, and [`dvs add`](../add/) with a glob skips it. Delete the folder when you no longer need what is in it.
+
+## Example
+
+Finding the version to fetch:
+
+```bash
+dvs history data/raw.csv
+```
+
+```txt
++---------------------+-------+--------------+--------------+-----------------+
+| time (UTC)          | user  | path         | blake3       | message         |
++---------------------+-------+--------------+--------------+-----------------+
+| 2026-12-09 14:34:50 | alice | data/raw.csv | 6fd0a4ab83c9 | add subject 3   |
++---------------------+-------+--------------+--------------+-----------------+
+| 2026-12-09 14:12:07 | alice | data/raw.csv | 8d643e6039e9 | initial extract |
++---------------------+-------+--------------+--------------+-----------------+
+```
+
+Fetching the first one:
+
+```bash
+dvs fetch data/raw.csv --hash 8d643e6039e9
+```
+
+```txt
+fetched  .dvs-scratchpad/8d643e6039e9/data/raw.csv  20 B
+```
+
+Running it again:
+
+```txt
+already there  .dvs-scratchpad/8d643e6039e9/data/raw.csv  20 B
+```

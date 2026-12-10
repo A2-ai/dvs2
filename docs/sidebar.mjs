@@ -63,6 +63,10 @@ export const sidebar = [
 				"slug": "commands/history"
 			},
 			{
+				"label": "dvs fetch",
+				"slug": "commands/fetch"
+			},
+			{
 				"label": "dvs info",
 				"slug": "commands/info"
 			},
