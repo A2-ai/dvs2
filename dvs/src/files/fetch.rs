@@ -13,7 +13,6 @@ use crate::error::{Error, ErrorCode};
 use crate::files::get::{
     GetCode, destination_is_contained, relative_to, retrieve_verified, shell_path,
 };
-use crate::gitignore::add_to_gitignore;
 use crate::paths::SCRATCHPAD_FOLDER_NAME;
 use crate::{Backend, Compression, DvsPaths, Hashes, PathFilter, ProjectPath, audit};
 
@@ -140,22 +139,26 @@ pub fn fetch_file(
     }
 
     // Hashed every time: the copy may have been edited since it was fetched
-    if let Ok((existing, size)) = Hashes::compute_from_path(&target, &[])
-        && existing == hashes
-    {
-        return Ok(fetched(size, true));
-    }
-    let stat = FileStat::from_path(&target).ok();
-    let written = retrieve_verified(
-        backend,
-        &target,
-        &hashes,
-        compression,
-        path.clone(),
-        &stat,
-        Uuid::new_v4(),
-        None,
+    let already_there = matches!(
+        Hashes::compute_from_path(&target, &[]),
+        Ok((existing, _)) if existing == hashes
     );
+    let written = if already_there {
+        Ok(())
+    } else {
+        let stat = FileStat::from_path(&target).ok();
+        retrieve_verified(
+            backend,
+            &target,
+            &hashes,
+            compression,
+            path.clone(),
+            &stat,
+            Uuid::new_v4(),
+            None,
+        )
+        .map(|_| ())
+    };
     if let Err((code, message)) = written {
         // Leave no empty folders behind
         for dir in target.ancestors().skip(1) {
@@ -172,10 +175,14 @@ pub fn fetch_file(
             format!("{}: {message}", user_path.display())
         ));
     }
-    if let Err(e) = add_to_gitignore(paths.repo_root(), &[PathBuf::from(SCRATCHPAD_FOLDER_NAME)]) {
-        log::warn!("Failed to update .gitignore: {e}");
+    // The scratchpad ignores itself: nothing to add to the project's .gitignore
+    let gitignore = scratchpad.join(".gitignore");
+    if !gitignore.exists()
+        && let Err(e) = fs::write(&gitignore, "*\n")
+    {
+        log::warn!("Failed to write {}: {e}", gitignore.display());
     }
-    Ok(fetched(fs::metadata(&target)?.len(), false))
+    Ok(fetched(fs::metadata(&target)?.len(), already_there))
 }
 
 #[cfg(test)]
@@ -264,7 +271,11 @@ mod tests {
             (&old[..], 3, false)
         );
         assert_eq!(fs::read(root.join(&copy)).unwrap(), b"old");
+        // Written again even when nothing is downloaded
+        let gitignore = root.join(SCRATCHPAD_FOLDER_NAME).join(".gitignore");
+        fs::remove_file(&gitignore).unwrap();
         assert!(fetch().already_there);
+        assert_eq!(fs::read_to_string(&gitignore).unwrap(), "*\n");
 
         // An edited copy is replaced
         fs::write(root.join(&copy), b"edited").unwrap();
@@ -276,8 +287,7 @@ mod tests {
             fs::read(paths.metadata_path(Path::new("data/a.csv"))).unwrap(),
             record
         );
-        let gitignore = fs::read_to_string(root.join(".gitignore")).unwrap();
-        assert_eq!(gitignore, format!("/{SCRATCHPAD_FOLDER_NAME}\n"));
+        assert!(!root.join(".gitignore").exists());
     }
 
     #[test]
