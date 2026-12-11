@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
+
+- Add `dvs fetch` to fetch a file at a given hash
+
+## 0.5.2
 
 ### Breaking
 
