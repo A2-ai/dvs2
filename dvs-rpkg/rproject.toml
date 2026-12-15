@@ -7,7 +7,7 @@ repositories = [
 ]
 
 dependencies = [
-  {name = "minirextendr", git = "https://github.com/A2-ai/miniextendr", commit = "26286720605f1c44de9ef37932258d9f8974536a", directory = "minirextendr"},
+  {name = "minirextendr", git = "https://github.com/A2-ai/miniextendr", commit = "8893b9b0815764e0ec76ee0b160c5ce335715f65", directory = "minirextendr"},
     "cli",
     "tibble",
     "pillar",
