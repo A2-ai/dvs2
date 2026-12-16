@@ -83,3 +83,5 @@ dvs-rpkg/autom4te.cache/
 .idea/
 .dvs-scratchpad/
 dvs-rpkg/tools/cargo-features
+
+/audit/rustdoc/

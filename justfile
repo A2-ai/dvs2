@@ -6,6 +6,10 @@ rpkg_manifest := rpkg_dir / "src/rust/Cargo.toml"
 default:
     @just --list
 
+# Generate private Rust Markdown from the R package's locked dependency graph.
+rust-docs tool_dir=(env_var("HOME") + "/Documents/Github/miniextendr/rust-llm-docs"):
+    bash tools/rust-docs.sh {{quote(tool_dir)}}
+
 # Download sample datasets for UI tests
 datasets:
     mkdir -p datasets

@@ -33,11 +33,26 @@ The pin is the `rev` of `miniextendr-api` and `miniextendr-lint` in `dvs-rpkg/sr
 2. Move the three pins. Run `just rpkg-sync` (`rv plan`, then `rv sync`). Check that `rv.lock` and `src/rust/Cargo.lock` name the new commit.
 3. Compile with `just rpkg-check`, `just rpkg-check --all-features` and `just rpkg-clippy --all-features`. Port the API drift. This is the pin commit.
 4. Diff the two pins' templates: `git diff --stat "$old" <new> -- minirextendr/inst/templates` in a miniextendr clone.
-5. Run `just rpkg-upgrade` (`upgrade_miniextendr_package(configure_ac = TRUE)`). It refreshes the build templates, `configure.ac`, `src/Makevars.win`, the agent skills in `.claude/skills/` and the miniextendr sections of the git hooks. `AC_INIT` keeps the version in `DESCRIPTION`. Review every file it lists.
+5. Run `just rpkg-upgrade` (`upgrade_miniextendr_package(configure_ac = TRUE)`). It refreshes the build templates, `configure.ac`, `src/Makevars.win`, the agent skills in `.agents/skills/` and the miniextendr sections of the git hooks. `AC_INIT` keeps the version in `DESCRIPTION`. After a migration from `.claude`, run `minirextendr::use_agent_skills(".")` from the root with the updated rv library. Review every file it lists.
 6. Run `just rpkg-dev` and review `git diff dvs-rpkg/R dvs-rpkg/man dvs-rpkg/NAMESPACE`. This is the scaffold commit.
 7. Test: `devtools::test("dvs-rpkg")`, `just rpkg-build-tarball` and an offline install of the tarball, `just rpkg-check-cran`, `bash dvs-rpkg/tests/rv`. Outside devtools, run testthat with `NOT_CRAN=true`. The `gctorture` cases skip without it.
 
 The pin bump is one commit, the scaffold refresh another, and each adopted feature its own.
+
+## Rust API reference
+
+Run `just rust-docs` with Python 3 and a nightly Rust toolchain installed.
+Pass the path to the `rust-llm-docs` directory in a miniextendr checkout
+as the first argument if it lives elsewhere. `RUSTDOC_TOOLCHAIN` selects
+the rustdoc toolchain only. Package builds still use the local compiler.
+
+The recipe reads `dvs-rpkg/src/rust/Cargo.lock`. The core and binding
+both produce `dvs.json`, so they use separate Cargo targets. Look in
+`audit/rustdoc/{dvs,dvs-rpkg,miniextendr-api,miniextendr-macros}` for
+`DEFAULT.md`, `IMPLS.md` and `MACROS.md`. Keep this material private.
+It includes implementation details. Use `just rpkg-reference` for R help.
+After adding an R binding, check the regenerated namespace and Rd files.
+A successful configure alone can leave these stale if devtools is missing.
 
 ## Run the dvs CLI from any git ref
 
