@@ -559,7 +559,7 @@ pub(crate) fn dvs_get(
     #[miniextendr(default = "NULL", no_na)] glob: Option<String>,
     #[miniextendr(default = "NULL", no_na)] recursive: Option<bool>,
     #[miniextendr(default = "NULL", no_na)] dry_run: Option<bool>,
-    #[miniextendr(match_arg)] on_conflict: Option<OnConflictChoice>,
+    #[miniextendr(match_arg, no_na)] on_conflict: Option<OnConflictChoice>,
     #[miniextendr(match_arg)] on_error: OnErrorChoice,
     #[miniextendr(default = "NULL")] progress_callback: Option<ExternalPtr<ProgressBarCallback>>,
 ) -> Result<GetResult> {

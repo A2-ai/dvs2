@@ -1,5 +1,5 @@
 # ---- AUTO-GENERATED FILE - DO NOT EDIT ----
-# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: a52cefb621cb6bc7
+# miniextendr-api 0.1.0 | fnv1a-64 of the normalized lines below: e6b54673d5016f73
 # Rebuild the package to regenerate these wrappers.
 # nolint start
 # nocov start
@@ -525,6 +525,9 @@ dvs_get_impl <- function(paths = character(0), glob = NULL, recursive = NULL, dr
     if (!isTRUE(!anyNA(dry_run))) .miniextendr_arg_error("dry_run", "must not be NA", .mx_call)
     if (!isTRUE((is.logical(dry_run) && length(dry_run) == 1L && is.na(dry_run)) || is.logical(dry_run))) .miniextendr_arg_error("dry_run", "must be NULL or logical", .mx_call)
     if (!isTRUE((is.logical(dry_run) && length(dry_run) == 1L && is.na(dry_run)) || length(dry_run) == 1L)) .miniextendr_arg_error("dry_run", "must be NULL or have length 1", .mx_call)
+  }
+  if (!is.null(on_conflict)) {
+    if (!isTRUE(!anyNA(on_conflict))) .miniextendr_arg_error("on_conflict", "must not be NA", .mx_call)
   }
   if (!is.null(on_conflict) && !(is.logical(on_conflict) && length(on_conflict) == 1L && is.na(on_conflict))) on_conflict <- .miniextendr_match_arg(on_conflict, c("abort", "skip", "overwrite"), "on_conflict", .mx_call)
   on_error <- .miniextendr_match_arg(on_error, c("return", "warn", "error"), "on_error", .mx_call)
