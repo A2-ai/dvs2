@@ -50,12 +50,15 @@ dnl SOURCE_IS_GIT exists solely for the leaked-tarball guard; SOURCE_IS_BUILT
 dnl also gates the post-link cleanup in src/Makevars.in.
 SOURCE_IS_GIT=false
 _walk_dir="$abs_top_srcdir"
+dnl Rtools dirname returns the drive itself at the root (e.g. D:).
 while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
   if test -e "$_walk_dir/.git"; then
     SOURCE_IS_GIT=true
     break
   fi
-  _walk_dir=`dirname "$_walk_dir"`
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
 done
 
 dnl Distinguish a checked-out source tree from a package produced by
@@ -152,6 +155,20 @@ dnl Note: 'nonapi' feature causes R CMD check warnings/errors (non-API calls).
 dnl Only enable when you specifically need those features and understand the risks.
 AC_ARG_VAR([CARGO_FEATURES], [Comma-separated cargo features to enable (e.g., "nonapi,rayon")])
 
+dnl A release tarball builds with the features recorded in tools/cargo-features,
+dnl the ones its R wrappers, NAMESPACE and man/ were generated with
+dnl (tools/write-wrappers.R writes the file in every other install).
+dnl detect-features.R on this machine could decide otherwise and compile other
+dnl #[miniextendr] items than the tarball documents. An empty record means no
+dnl features: setting CARGO_FEATURES, even to "", skips the detection below.
+dnl CARGO_FEATURES still overrides the record; write-wrappers.R stops the
+dnl install when that changes the wrappers.
+if test -z "${CARGO_FEATURES+x}" && test "$IS_TARBALL_INSTALL" = "true" \
+   && test -f "${srcdir}/tools/cargo-features"; then
+  CARGO_FEATURES=$(sed '/^#/d' "${srcdir}/tools/cargo-features" | tr -d ' \r\n')
+  AC_MSG_NOTICE([Cargo features recorded in the tarball: ${CARGO_FEATURES:-none}])
+fi
+
 dnl Default: no extra features enabled
 dnl Users can set CARGO_FEATURES to enable specific features
 if test -z "${CARGO_FEATURES+x}"; then
@@ -166,6 +183,13 @@ if test -z "${CARGO_FEATURES+x}"; then
     AC_MSG_NOTICE([  If your crate uses optional dependencies, set CARGO_FEATURES explicitly])
     CARGO_FEATURES=""
   fi
+fi
+
+dnl Package authors select providers once with minirextendr::use_r_system_deps().
+dnl The selection also applies to release tarballs and explicit feature lists.
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    AC_MSG_ERROR([invalid Config/miniextendr/SystemLibs in DESCRIPTION])
 fi
 
 if test -n "$CARGO_FEATURES"; then
@@ -217,16 +241,16 @@ dnl Report rustc version (required by CRAN for Rust packages)
 RUSTC_VERSION="$($RUSTC --version)"
 AC_MSG_NOTICE([using $RUSTC_VERSION])
 
-dnl Check minimum rustc version (edition 2024 requires rustc 1.85+)
-dnl Extract version number: "rustc 1.85.0 (..." -> "1.85.0"
+dnl Check minimum rustc version (miniextendr needs rustc 1.88+: edition 2024 and let-chains)
+dnl Extract version number: "rustc 1.88.0 (..." -> "1.88.0"
 RUSTC_VERSION_NUM=`echo "$RUSTC_VERSION" | "$SED" 's/rustc \(@<:@0-9@:>@*\.@<:@0-9@:>@*\.@<:@0-9@:>@*\).*/\1/'`
 RUSTC_MAJOR=`echo "$RUSTC_VERSION_NUM" | cut -d. -f1`
 RUSTC_MINOR=`echo "$RUSTC_VERSION_NUM" | cut -d. -f2`
 MIN_RUSTC_MAJOR=1
-MIN_RUSTC_MINOR=85
+MIN_RUSTC_MINOR=88
 if test "$RUSTC_MAJOR" -lt "$MIN_RUSTC_MAJOR" || \
    (test "$RUSTC_MAJOR" -eq "$MIN_RUSTC_MAJOR" && test "$RUSTC_MINOR" -lt "$MIN_RUSTC_MINOR"); then
-  AC_MSG_ERROR([rustc $MIN_RUSTC_MAJOR.$MIN_RUSTC_MINOR+ required for Rust edition 2024, found $RUSTC_VERSION_NUM])
+  AC_MSG_ERROR([rustc $MIN_RUSTC_MAJOR.$MIN_RUSTC_MINOR+ required by miniextendr, found $RUSTC_VERSION_NUM])
 fi
 
 dnl ---- path dependencies outside the package ----
@@ -367,8 +391,37 @@ if test -z "$CARGO_BUILD_TARGET"; then
   Run 'rustc --print target-list' to see valid Rust targets.])
   else
     CARGO_BUILD_TARGET=""
+    dnl Windows: R is built with Rtools' MinGW toolchain, so the Rust staticlib
+    dnl must be a *-pc-windows-gnu one. Without a pin cargo builds for rustup's
+    dnl default host, usually *-pc-windows-msvc, which the MinGW link cannot use.
+    case "$host_os" in
+      *msys*|*cygwin*|*mingw*)
+        case "$host_cpu" in
+          aarch64*)       CARGO_BUILD_TARGET="aarch64-pc-windows-gnu" ;;
+          x86_64*|amd64*) CARGO_BUILD_TARGET="x86_64-pc-windows-gnu" ;;
+        esac
+        AS_IF([test -n "$CARGO_BUILD_TARGET"],
+          [AC_MSG_NOTICE([CARGO_BUILD_TARGET not set; using $CARGO_BUILD_TARGET for the MinGW toolchain (needs: rustup target add $CARGO_BUILD_TARGET)])])
+        ;;
+    esac
   fi
 fi
+dnl The explicit target separates target build-script outputs from host-only
+dnl tools even for native builds. Make expands R's compiler and linker flags.
+NATIVE_LINK_ARG=
+NATIVE_LINK_DEP=
+case ",$CARGO_FEATURES," in
+  *,r-system-*,*)
+    if test -z "$CARGO_BUILD_TARGET"; then
+      CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
+      test -n "$CARGO_BUILD_TARGET" || AC_MSG_ERROR([cannot determine the Rust target])
+    fi
+    NATIVE_LINK_DEP='../rust-target/native-libs.rsp'
+    NATIVE_LINK_ARG="@$NATIVE_LINK_DEP"
+    ;;
+esac
+AC_SUBST([NATIVE_LINK_ARG])
+AC_SUBST([NATIVE_LINK_DEP])
 AC_SUBST([CARGO_BUILD_TARGET])
 
 dnl Compute Cargo libdir path:
@@ -407,13 +460,6 @@ CARGO_STATICLIB_NAME="$(echo "$PACKAGE_NAME" | $SED 's/-/_/g; s/\./_/g')"
 dnl Staticlib name matches the Rust crate name (= pkg_rs)
 AC_SUBST([CARGO_STATICLIB_NAME])
 AC_MSG_NOTICE([CARGO_STATICLIB_NAME  = $CARGO_STATICLIB_NAME])
-
-dnl MSYS2/MinGW tar interprets D: in paths as remote host — --force-local fixes this
-case "$host_os" in
-  *msys*|*cygwin*|*mingw*) TAR_FORCE_LOCAL="--force-local" ;;
-  *)                       TAR_FORCE_LOCAL="" ;;
-esac
-AC_SUBST([TAR_FORCE_LOCAL])
 
 dnl ---- Native R package include paths (for bindgen C shim compilation) ----
 dnl Populated by minirextendr::use_native_package(). Each native package
@@ -508,7 +554,7 @@ dnl via 'MACOSX_DEPLOYMENT_TARGET=12.0 R CMD INSTALL .' etc.
 dnl
 dnl Per-platform derivations:
 dnl   macOS   : MACOSX_DEPLOYMENT_TARGET (4-step fallback: env → R config → otool → arch default).
-dnl   Windows : CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER (and aarch64) from rtools gcc when detected.
+dnl   Windows : a '@<:@target.<triple>@:>@ linker = ...' table for rtools gcc when detected (not an '@<:@env@:>@' entry).
 dnl   Linux   : conservative — only AR_<target>/RANLIB_<target> overrides if R's are non-default.
 dnl   All     : CARGO_NET_GIT_FETCH_WITH_CLI = "true" (works around in-tree rustls/CA issues).
 dnl
@@ -604,6 +650,12 @@ CARGO_ENV_WIN_LINKER=""
 case "$host_os" in
   *msys*|*cygwin*|*mingw*)
     _r_cc=`"${R_HOME}/bin/R" CMD config CC 2>/dev/null | awk '{print $1}'`
+    dnl R's CC is a bare 'gcc' on Rtools (found through PATH): resolve it to a path.
+    case "$_r_cc" in
+      */*) ;;
+      ?*) _r_cc_path=`command -v "$_r_cc" 2>/dev/null`
+          test -n "$_r_cc_path" && _r_cc="$_r_cc_path" ;;
+    esac
     if test -n "$_r_cc"; then
       _r_cc_bindir=`dirname "$_r_cc"`
       for _gcc_cand in "$_r_cc_bindir/gcc.exe" "$_r_cc_bindir/gcc"; do
@@ -741,11 +793,7 @@ AC_CONFIG_COMMANDS([unpack-vendor-tarball],
   if test "$IS_TARBALL_INSTALL" = "true"; then
     if test ! -d "$VENDOR_OUT" || test -z "`ls -A \"$VENDOR_OUT\" 2>/dev/null`"; then
       echo "configure: tarball install — unpacking inst/vendor.tar.xz"
-      (cd "$abs_top_srcdir" && tar $TAR_FORCE_LOCAL -xJf "$abs_top_srcdir/inst/vendor.tar.xz")
-      if test $? -ne 0; then
-        echo "configure: error: failed to unpack inst/vendor.tar.xz" >&2
-        exit 1
-      fi
+      "$R_HOME/bin/Rscript" "$abs_top_srcdir_cargo/tools/vendor-cache.R" unpack "$abs_top_srcdir_cargo/inst/vendor.tar.xz" "$abs_top_srcdir_cargo" || exit 1
     else
       echo "configure: tarball install — vendor/ already populated"
     fi
@@ -758,11 +806,9 @@ AC_CONFIG_COMMANDS([unpack-vendor-tarball],
   fi
 ],
 [IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
- abs_top_srcdir="$abs_top_srcdir"
- abs_rpkg_src="$abs_rpkg_src"
- VENDOR_OUT="$VENDOR_OUT"
- SED="$SED"
- TAR_FORCE_LOCAL="$TAR_FORCE_LOCAL"])
+ R_HOME="$R_HOME"
+ abs_top_srcdir_cargo="$abs_top_srcdir_cargo"
+ VENDOR_OUT="$VENDOR_OUT"])
 
 dnl ---- 2) Write .cargo/config.toml per install mode ----
 dnl
@@ -807,16 +853,6 @@ AC_CONFIG_COMMANDS([cargo-config],
     if test -n "$CARGO_ENV_MACOS_DEPLOY_TARGET"; then
       echo "MACOSX_DEPLOYMENT_TARGET = \"$CARGO_ENV_MACOS_DEPLOY_TARGET\""
     fi
-    if test -n "$CARGO_ENV_WIN_LINKER"; then
-      case "$CARGO_ENV_RUST_TARGET_UPPER" in
-        *AARCH64*WINDOWS*)
-          echo "CARGO_TARGET_AARCH64_PC_WINDOWS_GNU_LINKER = \"$CARGO_ENV_WIN_LINKER\""
-          ;;
-        *)
-          echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = \"$CARGO_ENV_WIN_LINKER\""
-          ;;
-      esac
-    fi
     echo "CARGO_NET_GIT_FETCH_WITH_CLI = \"$CARGO_NET_GIT_FETCH_WITH_CLI\""
     if test -n "$CARGO_ENV_R_AR" && test "$CARGO_ENV_R_AR" != "ar"; then
       echo "AR_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_R_AR\""
@@ -835,6 +871,19 @@ AC_CONFIG_COMMANDS([cargo-config],
       echo "CXXFLAGS_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_ABI_CXXFLAGS\""
     fi
     echo ""
+    dnl Windows: pin cargo's linker to Rtools' gcc. This is a '@<:@target.*@:>@'
+    dnl table, not an '@<:@env@:>@' entry: cargo reads CARGO_TARGET_<triple>_LINKER
+    dnl from its own process environment, and '@<:@env@:>@' only reaches the
+    dnl processes cargo spawns (build scripts, rustc).
+    if test -n "$CARGO_ENV_WIN_LINKER"; then
+      case "$CARGO_ENV_RUST_TARGET" in
+        *-pc-windows-gnu*)
+          echo "@<:@target.$CARGO_ENV_RUST_TARGET@:>@"
+          echo "linker = \"$CARGO_ENV_WIN_LINKER\""
+          echo ""
+          ;;
+      esac
+    fi
   }
 
   if test "$IS_TARBALL_INSTALL" = "true"; then
@@ -858,7 +907,7 @@ AC_CONFIG_COMMANDS([cargo-config],
       echo ""
       emit_env_block
       dnl Copy the file verbatim and relocate only its vendored-sources
-      dnl directory, which names the vendor/ of the machine that built it.
+      dnl directory to the package or shared cache used for this installation.
       while IFS= read -r _line || test -n "$_line"; do
         case "$_line" in
           'directory = '*) printf '%s\n' "directory = \"$VENDOR_OUT_CARGO\"" ;;
@@ -980,21 +1029,15 @@ AC_CONFIG_COMMANDS([cargo-lockfile-compat],
 ],
 [CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG" SED="$SED"])
 
-dnl ---- 5) Ensure Cargo.lock exists; touch Cargo.toml to force rebuild ----
+dnl ---- 5) Ensure Cargo.lock exists ----
 AC_CONFIG_COMMANDS([post-config],
 [
   dnl Ensure Cargo.lock exists (needed by cargo for reproducible builds)
   if test ! -f "src/rust/Cargo.lock"; then
     $CARGO_CMD generate-lockfile --manifest-path src/rust/Cargo.toml $CARGO_OFFLINE_FLAG
   fi
-
-  dnl Touch Cargo.toml to ensure make rebuilds the staticlib.
-  dnl This is necessary because CARGO_TARGET_DIR may point to a shared location
-  dnl where the staticlib already exists (e.g., during R CMD check).
-  touch "$ABS_RPKG_SRC/rust/Cargo.toml"
-  echo "configure: touched $ABS_RPKG_SRC/rust/Cargo.toml to force rebuild" >&2
 ],
-[ABS_RPKG_SRC="$abs_rpkg_src" CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"])
+[CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"])
 
 dnl NOTE: vendor.tar.xz is NOT created by configure. It is the canonical
 dnl offline artifact produced by miniextendr_vendor() (cargo revendor --compress).

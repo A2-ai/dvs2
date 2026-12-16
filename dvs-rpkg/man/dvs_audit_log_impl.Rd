@@ -12,7 +12,7 @@ add time. The filter keeps only \code{add} entries for those files. An empty
 vector (the default) or \code{NULL} returns the whole log, including \code{init}
 entries. A non-empty filter drops all \code{init} entries.}
 
-\item{.call}{The call conditions from this function report: NULL (the default) for the calling function's call, a frame such as parent.frame() for the call of the function owning that frame, or a call object. Pass it by name.}
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for the calling function's call, a frame such as \code{parent.frame()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \description{
 Reads the audit log of the DVS repository containing the working

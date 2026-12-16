@@ -597,9 +597,10 @@ VENDOR_OUT_CARGO
 VENDOR_OUT_USER_SET
 VENDOR_OUT
 NATIVE_PKG_CPPFLAGS
-TAR_FORCE_LOCAL
 CARGO_STATICLIB_NAME
 CARGO_LIBDIR
+NATIVE_LINK_DEP
+NATIVE_LINK_ARG
 CARGO_BUILD_TARGET
 CARGO_HOME
 ENV_RUSTFLAGS
@@ -2031,7 +2032,9 @@ while test -n "$_walk_dir" && test "$_walk_dir" != "/"; do
     SOURCE_IS_GIT=true
     break
   fi
-  _walk_dir=`dirname "$_walk_dir"`
+  _parent_dir=$(dirname "$_walk_dir")
+  test "$_walk_dir" != "$_parent_dir" || break
+  _walk_dir=$_parent_dir
 done
 
 SOURCE_IS_BUILT=false
@@ -2082,6 +2085,13 @@ fi
 
 
 
+if test -z "${CARGO_FEATURES+x}" && test "$IS_TARBALL_INSTALL" = "true" \
+   && test -f "${srcdir}/tools/cargo-features"; then
+  CARGO_FEATURES=$(sed '/^#/d' "${srcdir}/tools/cargo-features" | tr -d ' \r\n')
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: Cargo features recorded in the tarball: ${CARGO_FEATURES:-none}" >&5
+printf '%s\n' "$as_me: Cargo features recorded in the tarball: ${CARGO_FEATURES:-none}" >&6;}
+fi
+
 if test -z "${CARGO_FEATURES+x}"; then
     if test -f "${srcdir}/tools/detect-features.R"; then
     CARGO_FEATURES=$("${R_HOME}/bin/Rscript" "${srcdir}/tools/detect-features.R" 2>/dev/null || echo "")
@@ -2096,6 +2106,11 @@ printf '%s\n' "$as_me: tools/detect-features.R not found — building with no ex
 printf '%s\n' "$as_me:   If your crate uses optional dependencies, set CARGO_FEATURES explicitly" >&6;}
     CARGO_FEATURES=""
   fi
+fi
+
+if grep -q '^Config/miniextendr/SystemLibs:' "${srcdir}/DESCRIPTION"; then
+  CARGO_FEATURES=$("${R_HOME}/bin/Rscript" --vanilla "${srcdir}/tools/cargo-native.R" --package-features "$CARGO_FEATURES") ||
+    as_fn_error $? "invalid Config/miniextendr/SystemLibs in DESCRIPTION" "$LINENO" 5
 fi
 
 if test -n "$CARGO_FEATURES"; then
@@ -2460,10 +2475,10 @@ RUSTC_VERSION_NUM=`echo "$RUSTC_VERSION" | "$SED" 's/rustc \([0-9]*\.[0-9]*\.[0-
 RUSTC_MAJOR=`echo "$RUSTC_VERSION_NUM" | cut -d. -f1`
 RUSTC_MINOR=`echo "$RUSTC_VERSION_NUM" | cut -d. -f2`
 MIN_RUSTC_MAJOR=1
-MIN_RUSTC_MINOR=85
+MIN_RUSTC_MINOR=88
 if test "$RUSTC_MAJOR" -lt "$MIN_RUSTC_MAJOR" || \
    (test "$RUSTC_MAJOR" -eq "$MIN_RUSTC_MAJOR" && test "$RUSTC_MINOR" -lt "$MIN_RUSTC_MINOR"); then
-  as_fn_error $? "rustc $MIN_RUSTC_MAJOR.$MIN_RUSTC_MINOR+ required for Rust edition 2024, found $RUSTC_VERSION_NUM" "$LINENO" 5
+  as_fn_error $? "rustc $MIN_RUSTC_MAJOR.$MIN_RUSTC_MINOR+ required by miniextendr, found $RUSTC_VERSION_NUM" "$LINENO" 5
 fi
 
 if test "$IS_TARBALL_INSTALL" != "true"; then
@@ -2575,8 +2590,35 @@ printf '%s\n' "$as_me: WARNING: Autoconf host triple '$host' may differ from Rus
   Run 'rustc --print target-list' to see valid Rust targets." >&2;}
   else
     CARGO_BUILD_TARGET=""
+                case "$host_os" in
+      *msys*|*cygwin*|*mingw*)
+        case "$host_cpu" in
+          aarch64*)       CARGO_BUILD_TARGET="aarch64-pc-windows-gnu" ;;
+          x86_64*|amd64*) CARGO_BUILD_TARGET="x86_64-pc-windows-gnu" ;;
+        esac
+        if test -n "$CARGO_BUILD_TARGET"
+then :
+  { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_BUILD_TARGET not set; using $CARGO_BUILD_TARGET for the MinGW toolchain (needs: rustup target add $CARGO_BUILD_TARGET)" >&5
+printf '%s\n' "$as_me: CARGO_BUILD_TARGET not set; using $CARGO_BUILD_TARGET for the MinGW toolchain (needs: rustup target add $CARGO_BUILD_TARGET)" >&6;}
+fi
+        ;;
+    esac
   fi
 fi
+NATIVE_LINK_ARG=
+NATIVE_LINK_DEP=
+case ",$CARGO_FEATURES," in
+  *,r-system-*,*)
+    if test -z "$CARGO_BUILD_TARGET"; then
+      CARGO_BUILD_TARGET=$("$RUSTC" $RUST_TOOLCHAIN -vV | sed -n 's/^host: //p')
+      test -n "$CARGO_BUILD_TARGET" || as_fn_error $? "cannot determine the Rust target" "$LINENO" 5
+    fi
+    NATIVE_LINK_DEP='../rust-target/native-libs.rsp'
+    NATIVE_LINK_ARG="@$NATIVE_LINK_DEP"
+    ;;
+esac
+
+
 
 
 if test -n "$CARGO_BUILD_TARGET"; then
@@ -2632,12 +2674,6 @@ CARGO_STATICLIB_NAME="$(echo "$PACKAGE_NAME" | $SED 's/-/_/g; s/\./_/g')"
 
 { printf '%s\n' "$as_me:${as_lineno-$LINENO}: CARGO_STATICLIB_NAME  = $CARGO_STATICLIB_NAME" >&5
 printf '%s\n' "$as_me: CARGO_STATICLIB_NAME  = $CARGO_STATICLIB_NAME" >&6;}
-
-case "$host_os" in
-  *msys*|*cygwin*|*mingw*) TAR_FORCE_LOCAL="--force-local" ;;
-  *)                       TAR_FORCE_LOCAL="" ;;
-esac
-
 
 NATIVE_PKG_CPPFLAGS=""
 
@@ -2765,6 +2801,11 @@ CARGO_ENV_WIN_LINKER=""
 case "$host_os" in
   *msys*|*cygwin*|*mingw*)
     _r_cc=`"${R_HOME}/bin/R" CMD config CC 2>/dev/null | awk '{print $1}'`
+        case "$_r_cc" in
+      */*) ;;
+      ?*) _r_cc_path=`command -v "$_r_cc" 2>/dev/null`
+          test -n "$_r_cc_path" && _r_cc="$_r_cc_path" ;;
+    esac
     if test -n "$_r_cc"; then
       _r_cc_bindir=`dirname "$_r_cc"`
       for _gcc_cand in "$_r_cc_bindir/gcc.exe" "$_r_cc_bindir/gcc"; do
@@ -3516,11 +3557,9 @@ cat >>"$CONFIG_STATUS" <<_ACEOF || ac_write_fail=1
 # INIT-COMMANDS
 #
 IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
- abs_top_srcdir="$abs_top_srcdir"
- abs_rpkg_src="$abs_rpkg_src"
+ R_HOME="$R_HOME"
+ abs_top_srcdir_cargo="$abs_top_srcdir_cargo"
  VENDOR_OUT="$VENDOR_OUT"
- SED="$SED"
- TAR_FORCE_LOCAL="$TAR_FORCE_LOCAL"
 IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
  VENDOR_OUT_USER_SET="$VENDOR_OUT_USER_SET"
  R_HOME="$R_HOME"
@@ -3544,7 +3583,7 @@ IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
 IS_TARBALL_INSTALL="$IS_TARBALL_INSTALL"
  R_HOME="$R_HOME"
 CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG" SED="$SED"
-ABS_RPKG_SRC="$abs_rpkg_src" CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"
+CARGO_CMD="$CARGO_CMD" CARGO_OFFLINE_FLAG="$CARGO_OFFLINE_FLAG"
 
 _ACEOF
 
@@ -3983,11 +4022,7 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
   if test "$IS_TARBALL_INSTALL" = "true"; then
     if test ! -d "$VENDOR_OUT" || test -z "`ls -A \"$VENDOR_OUT\" 2>/dev/null`"; then
       echo "configure: tarball install — unpacking inst/vendor.tar.xz"
-      (cd "$abs_top_srcdir" && tar $TAR_FORCE_LOCAL -xJf "$abs_top_srcdir/inst/vendor.tar.xz")
-      if test $? -ne 0; then
-        echo "configure: error: failed to unpack inst/vendor.tar.xz" >&2
-        exit 1
-      fi
+      "$R_HOME/bin/Rscript" "$abs_top_srcdir_cargo/tools/vendor-cache.R" unpack "$abs_top_srcdir_cargo/inst/vendor.tar.xz" "$abs_top_srcdir_cargo" || exit 1
     else
       echo "configure: tarball install — vendor/ already populated"
     fi
@@ -4001,16 +4036,6 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
     echo "[env]"
     if test -n "$CARGO_ENV_MACOS_DEPLOY_TARGET"; then
       echo "MACOSX_DEPLOYMENT_TARGET = \"$CARGO_ENV_MACOS_DEPLOY_TARGET\""
-    fi
-    if test -n "$CARGO_ENV_WIN_LINKER"; then
-      case "$CARGO_ENV_RUST_TARGET_UPPER" in
-        *AARCH64*WINDOWS*)
-          echo "CARGO_TARGET_AARCH64_PC_WINDOWS_GNU_LINKER = \"$CARGO_ENV_WIN_LINKER\""
-          ;;
-        *)
-          echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = \"$CARGO_ENV_WIN_LINKER\""
-          ;;
-      esac
     fi
     echo "CARGO_NET_GIT_FETCH_WITH_CLI = \"$CARGO_NET_GIT_FETCH_WITH_CLI\""
     if test -n "$CARGO_ENV_R_AR" && test "$CARGO_ENV_R_AR" != "ar"; then
@@ -4030,6 +4055,15 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
       echo "CXXFLAGS_$CARGO_ENV_RUST_TARGET = \"$CARGO_ENV_ABI_CXXFLAGS\""
     fi
     echo ""
+                    if test -n "$CARGO_ENV_WIN_LINKER"; then
+      case "$CARGO_ENV_RUST_TARGET" in
+        *-pc-windows-gnu*)
+          echo "[target.$CARGO_ENV_RUST_TARGET]"
+          echo "linker = \"$CARGO_ENV_WIN_LINKER\""
+          echo ""
+          ;;
+      esac
+    fi
   }
 
   if test "$IS_TARBALL_INSTALL" = "true"; then
@@ -4132,9 +4166,6 @@ printf '%s\n' "$as_me: executing $ac_file commands" >&6;}
     if test ! -f "src/rust/Cargo.lock"; then
     $CARGO_CMD generate-lockfile --manifest-path src/rust/Cargo.toml $CARGO_OFFLINE_FLAG
   fi
-
-        touch "$ABS_RPKG_SRC/rust/Cargo.toml"
-  echo "configure: touched $ABS_RPKG_SRC/rust/Cargo.toml to force rebuild" >&2
  ;;
 
   esac

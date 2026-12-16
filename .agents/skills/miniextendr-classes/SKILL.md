@@ -1,6 +1,6 @@
 ---
 name: miniextendr-classes
-description: Use when exposing a Rust struct as an R class in a miniextendr package — choosing between R6, S3, S4, S7, Env, or vctrs; writing #[miniextendr] impl blocks; constructors, methods, properties/active bindings; trait methods callable from R; or debugging class dispatch ("could not find method", vctrs errors, S7 parent errors).
+description: Use when exposing a Rust struct as an R class in a miniextendr package — choosing between R6, S3, S4, S7, Env, or vctrs; writing `#[miniextendr]` impl blocks; constructors, methods, properties/active bindings; trait methods callable from R; or debugging class dispatch ("could not find method", vctrs errors, S7 parent errors).
 ---
 
 # Exposing Rust structs as R classes
@@ -34,6 +34,10 @@ time, and only that call registers them in a new session. Without it,
 subsettable" in the next session. `minirextendr::use_s7()` writes the hook to a
 `zzz.R` file in the package's R directory, or names the line to add when the
 package already has an `.onLoad()`; `minirextendr::miniextendr_doctor()` warns when it is missing.
+The generated S7 code needs **S7 1.0.0 or later** (a subclass constructor
+passes an instance of its parent class to `S7::new_object()`): `use_s7()`
+requires `S7 (>= 1.0.0)` in `Imports`, and the doctor warns about an older
+requirement.
 
 ## A complete R6 example
 
@@ -73,18 +77,45 @@ c$get()
 #> [1] 12
 ```
 
+### Builders and S3 methods for an R6 class
+
+For a builder called `counter()`, give the builder an explicit
+`#' @rdname counter-builder`. Otherwise `counter.Rd` and `Counter.Rd`
+can overwrite each other on a case-insensitive filesystem. Check that
+both `?counter` and `?Counter` work in the installed package.
+
+Use a standalone S3 method when an R generic needs to reach the Rust
+implementation. The method can borrow the same instance as `$get()`.
+
+<!-- docs-examples-check: counter -->
+```rust
+/// Format a counter.
+/// @param x A counter.
+/// @param ... Unused.
+#[miniextendr(s3(generic = "format", class = "Counter"))]
+pub fn format_counter(x: &Counter, _dots: ...) -> String {
+    format!("Counter({})", x.get())
+}
+```
+
+For choices on an impl method, use a method attribute such as
+`#[miniextendr(choices(mode = "fast, slow"))]`. For an ordinary default
+use `#[miniextendr(defaults(size = "10L"))]`. Check the generated constructor
+or method formals before adding a second layer of defaults in R.
+
 ## How receivers map
 
 | Rust receiver | Becomes |
 |---|---|
 | `&self` | instance method (read-only) |
 | `&mut self` | instance method (mutating; a `()` return hands back the object, visibly) |
-| no receiver, returns `Self` | constructor (`new`) or static factory |
+| no receiver, returns `Self` or `ExternalPtr<Self>` | constructor (`new`) or static factory |
 | no receiver, other return | static method: `Type$method()` / `Type_method()` |
 
 The constructor is the method marked `#[miniextendr(r6(constructor))]` (spelled
-with the class system), else `new`, else the type's one no-receiver method
-returning `Self` whatever its name; the others are static factories. Several
+with the class system), else a receiver-less `new` returning `Self` or
+`ExternalPtr<Self>`, else the type's one receiver-less method returning bare
+`Self` whatever its name. The others are static factories. Several
 such methods and no `new` or marker is an error: mark one. A constructor not
 named `new` keeps its own name as a static method too (`Type$from_value()`
 next to `Type$new()`). A type with no such method (its factories return
@@ -109,7 +140,17 @@ otherwise.
   that guard and a panicking constructor silently yields a corrupt object.
   Prefer the generated constructors.
 - **S7 parent ordering**: parent classes are emitted before children in the
-  wrappers file automatically.
+  wrappers file automatically. A parent written by hand in R
+  (`s7(parent = "Shape")`, `Shape <- S7::new_class("Shape", abstract = TRUE)`)
+  must be in a file R sources before the wrappers file: without a `Collate`
+  field, R sources the files in name order. A parent constructor that takes
+  `.ptr` or runs with no arguments initializes its stored properties. An
+  abstract parent with only dynamic getters needs no constructor call.
+  For required arguments, use
+  `s7(parent = "pkg::Base", parent_args = "label = 'child', source = .ptr")`.
+  Supply the full R argument list, using `.ptr` to refer to the new pointer.
+  The same expressions run when wrapping a returned `Self`, so the child's
+  constructor formals are unavailable.
 - **vctrs load order**: the generated `@importFrom vctrs ...` lines in
   NAMESPACE force the vctrs DLL to load first. If vctrs dispatch fails,
   check those lines survived your last `document()` run.
@@ -141,8 +182,8 @@ otherwise.
   `s7(setter)` / `s7(validate)` methods; multiple dispatch via
   `s7(dispatch = "x,y")`.
 - **vctrs**: constructor wraps `vctrs::new_vctr()` / `new_rcrd()` /
-  `new_list_of()`. Constructors must return `SEXP` (not `Self`) and the impl
-  block cannot have instance-method receivers — the build errors otherwise.
+  `new_list_of()`. Constructors must return the vector payload (such as
+  `Vec<f64>`). The impl block supports only static methods.
 
 ## Traits callable from R
 
@@ -166,7 +207,7 @@ impl Describe for Counter {
 A trait impl does not inherit the type's class system: a bare
 `#[miniextendr]` is env, so name the system of the type's own impl block
 (`r6` for the `Counter` above), or use `s3`, which works with every class
-system. Lint MXL008 reports a mismatch as a build warning. For an env class, R gets
+system. The wrapper writer reports both source locations on a mismatch during installation. For an env class, R gets
 dual calling forms: `Counter$Describe$describe(obj)` and
 `obj$Describe$describe()`. This is how you share one method surface across
 several Rust types.

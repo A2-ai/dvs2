@@ -12,6 +12,6 @@ An object of class \code{environment} of length 1.
 ProgressBarCallback
 }
 \description{
-Create a progress callback handle (signals that progress should be shown).
+\code{ProgressBarCallback$new()}: Create a progress callback handle (signals that progress should be shown).
 }
 \keyword{internal}

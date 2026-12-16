@@ -65,6 +65,23 @@ release build. Fix:
   Rebuild it with `minirextendr::miniextendr_vendor()`, then rebuild the
   package tarball.
 
+## clangd cannot find Rinternals.h in src/r_shim.h
+
+Run `R CMD config --cppflags` with the R used to build the package. A
+compilation database can omit the header when no C file includes it.
+Add the returned include flag to your **local** clangd configuration for
+this package. For example, if R prints `-I/path/to/R/include`, use this
+in `src/.clangd` (merge with any existing settings).
+
+```yaml
+CompileFlags:
+  Add: ["-I/path/to/R/include"]
+```
+
+Keep machine-specific paths local. Exclude `src/.clangd` from Git and
+add `^src/\.clangd$` to `.Rbuildignore` if you use the project file.
+Run `clangd --check=src/r_shim.h` from the package directory to verify.
+
 ## Cargo build / link failures
 
 - A `path = "../../../core"` dependency outside the package fails once an
@@ -146,8 +163,6 @@ The framework lints your crate during `cargo build`. Each finding is a cargo
 `warning:` line naming the rule; the build still succeeds. The rules you will
 actually meet:
 
-- **MXL300** — direct `Rf_error`/`Rf_errorcall` call. Use `panic!()`; the
-  framework converts panics to R errors *and* runs Rust destructors first.
 - **MXL301** — `_unchecked` FFI call outside a known-safe context (ALTREP
   callback, `with_r_unwind_protect`, `with_r_thread`). Use the checked
   variant, or move the call into one of those contexts.

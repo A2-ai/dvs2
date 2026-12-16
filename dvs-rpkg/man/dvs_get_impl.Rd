@@ -44,7 +44,7 @@ back to R, which acts on it.}
 
 \item{progress_callback}{Optional handle to enable progress bar display.}
 
-\item{.call}{The call conditions from this function report: NULL (the default) for the calling function's call, a frame such as parent.frame() for the call of the function owning that frame, or a call object. Pass it by name.}
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for the calling function's call, a frame such as \code{parent.frame()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \description{
 Fetches the specified files from DVS storage and writes them

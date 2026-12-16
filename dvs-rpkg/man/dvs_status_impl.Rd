@@ -43,7 +43,7 @@ has no record of what it last wrote there.
 
 \code{NULL}, \code{character(0)} and the default show every status.}
 
-\item{.call}{The call conditions from this function report: NULL (the default) for the calling function's call, a frame such as parent.frame() for the call of the function owning that frame, or a call object. Pass it by name.}
+\item{.call}{The call conditions from this function report: \code{NULL} (the default) for the calling function's call, a frame such as \code{parent.frame()} for the call of the function owning that frame, or a call object. Pass it by name.}
 }
 \description{
 Reports the sync status of DVS-managed files. By default all statuses

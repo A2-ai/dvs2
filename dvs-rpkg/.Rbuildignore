@@ -60,3 +60,5 @@
 ^AGENTS\.md$
 ^src/rust/\.Cargo\.toml\.prefreeze$
 ^src/rust/\.dev-vendor-backup-
+^\.agents$
+^\.claude$

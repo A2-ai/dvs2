@@ -82,3 +82,4 @@ dvs-rpkg/autom4te.cache/
 .vscode/
 .idea/
 .dvs-scratchpad/
+dvs-rpkg/tools/cargo-features

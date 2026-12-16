@@ -39,3 +39,4 @@ src/rust/.Cargo.toml.prefreeze
 **/src/rust/.Cargo.toml.dev
 **/src/rust/.dev-bootstrap.rds
 **/src/rust/.dev-vendor-backup-*/
+tools/cargo-features
