@@ -248,7 +248,7 @@ dependencies = [
 
 [[package]]
 name = "dvs"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -874,19 +874,20 @@ checksum = "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4"
 [[package]]
 name = "miniextendr-api"
 version = "0.1.0"
-source = "git+https://github.com/A2-ai/miniextendr?rev=26286720605f1c44de9ef37932258d9f8974536a#26286720605f1c44de9ef37932258d9f8974536a"
+source = "git+https://github.com/A2-ai/miniextendr?rev=028b6c92f7fd4693ea0627ed0bff4646d903872e#028b6c92f7fd4693ea0627ed0bff4646d903872e"
 dependencies = [
  "jiff 0.2.28",
  "linkme",
  "log",
  "miniextendr-macros",
+ "rustversion",
  "serde",
 ]
 
 [[package]]
 name = "miniextendr-lint"
 version = "0.1.0"
-source = "git+https://github.com/A2-ai/miniextendr?rev=26286720605f1c44de9ef37932258d9f8974536a#26286720605f1c44de9ef37932258d9f8974536a"
+source = "git+https://github.com/A2-ai/miniextendr?rev=028b6c92f7fd4693ea0627ed0bff4646d903872e#028b6c92f7fd4693ea0627ed0bff4646d903872e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -896,7 +897,7 @@ dependencies = [
 [[package]]
 name = "miniextendr-macros"
 version = "0.1.0"
-source = "git+https://github.com/A2-ai/miniextendr?rev=26286720605f1c44de9ef37932258d9f8974536a#26286720605f1c44de9ef37932258d9f8974536a"
+source = "git+https://github.com/A2-ai/miniextendr?rev=028b6c92f7fd4693ea0627ed0bff4646d903872e#028b6c92f7fd4693ea0627ed0bff4646d903872e"
 dependencies = [
  "proc-macro2",
  "quote",

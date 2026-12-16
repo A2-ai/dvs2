@@ -207,7 +207,7 @@ dependencies = []
 [[packages]]
 name = "minirextendr"
 version = "0.2.0"
-source = { git = "https://github.com/A2-ai/miniextendr", sha = "26286720605f1c44de9ef37932258d9f8974536a", directory = "minirextendr" }
+source = { git = "https://github.com/A2-ai/miniextendr", sha = "028b6c92f7fd4693ea0627ed0bff4646d903872e", directory = "minirextendr" }
 force_source = true
 dependencies = [
     "cli",
