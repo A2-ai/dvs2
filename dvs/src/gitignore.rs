@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -50,20 +51,22 @@ pub(crate) fn add_to_gitignore(repo_root: &Path, paths: &[PathBuf]) -> Result<()
             continue;
         }
 
-        let mut content = existing;
-        if !content.is_empty() && !content.ends_with('\n') {
-            content.push('\n');
-        }
-        for entry in &new_entries {
-            content.push_str(entry);
-            content.push('\n');
+        let mut added = new_entries.join("\n") + "\n";
+        if !existing.is_empty() && !existing.ends_with('\n') {
+            added.insert(0, '\n');
         }
 
         // Ensure the directory exists (it may not for nested paths)
         if let Some(parent) = gitignore_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&gitignore_path, content)?;
+        // Append in a single write: rewriting the file would lose what other dvs
+        // processes add to it at the same time
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&gitignore_path)?;
+        file.write_all(added.as_bytes())?;
     }
 
     Ok(())
