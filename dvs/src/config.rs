@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::backends::Backend;
 use crate::backends::local::LocalBackend;
 use crate::backends::server::ServerBackend;
+use crate::hashes::HashingReader;
 use crate::paths::{CONFIG_FILE_NAME, DEFAULT_FOLDER_NAME, find_repo_root};
 use crate::progress::ProgressReader;
 use crate::utils::parse_size;
@@ -43,47 +44,34 @@ impl std::fmt::Display for Compression {
 }
 
 impl Compression {
+    /// Returns the size written and the blake3 of the uncompressed bytes read.
     pub fn compress(
         &self,
         source: &Path,
         dest: &Path,
         on_bytes: Option<&(dyn Fn(u64) + Send + Sync)>,
-    ) -> Result<u64> {
-        match self {
+    ) -> Result<(u64, String)> {
+        let input = fs::File::open(source)?;
+        let output = fs::File::create(dest)?;
+        let tracked = ProgressReader::new(input, on_bytes.unwrap_or(&|_| {}));
+        let mut reader = HashingReader::new(tracked);
+        // The default 8K buffer makes the hashing noticeably slower
+        let mut writer = io::BufWriter::with_capacity(64 * 1024, output);
+
+        let bytes = match self {
             Compression::None => {
-                if let Some(cb) = on_bytes {
-                    let input = fs::File::open(source)?;
-                    let output = fs::File::create(dest)?;
-                    let mut reader = ProgressReader::new(input, cb);
-                    let mut writer = io::BufWriter::new(output);
-                    let bytes = io::copy(&mut reader, &mut writer)?;
-                    writer.flush()?;
-                    Ok(bytes)
-                } else {
-                    let bytes = fs::copy(source, dest)?;
-                    Ok(bytes)
-                }
+                let bytes = io::copy(&mut reader, &mut writer)?;
+                // An uncompressed blob has the permissions of its source
+                fs::set_permissions(dest, fs::metadata(source)?.permissions())?;
+                bytes
             }
             Compression::Zstd => {
-                let input = fs::File::open(source)?;
-                let output = fs::File::create(dest)?;
-
-                if let Some(cb) = on_bytes {
-                    let tracked = ProgressReader::new(input, cb);
-                    let mut encoder = zstd::stream::read::Encoder::new(tracked, 0)?;
-                    let mut writer = io::BufWriter::new(output);
-                    let bytes = io::copy(&mut encoder, &mut writer)?;
-                    writer.flush()?;
-                    Ok(bytes)
-                } else {
-                    let mut encoder = zstd::stream::read::Encoder::new(input, 0)?;
-                    let mut writer = io::BufWriter::new(output);
-                    let bytes = io::copy(&mut encoder, &mut writer)?;
-                    writer.flush()?;
-                    Ok(bytes)
-                }
+                let mut encoder = zstd::stream::read::Encoder::new(&mut reader, 0)?;
+                io::copy(&mut encoder, &mut writer)?
             }
-        }
+        };
+        writer.flush()?;
+        Ok((bytes, reader.blake3()))
     }
 
     pub fn decompress(

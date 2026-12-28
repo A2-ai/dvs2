@@ -317,11 +317,10 @@ mod tests {
             fs::remove_dir_all(root.join(SCRATCHPAD_FOLDER_NAME)).unwrap();
         }
 
-        let stored = Hashes {
-            blake3: old.clone(),
-            md5: None,
+        let Backend::Local(storage) = config.backend() else {
+            unreachable!()
         };
-        config.backend().remove(&stored).unwrap();
+        fs::remove_file(storage.path.join(&old[..2]).join(&old[2..])).unwrap();
         assert!(failure().contains("not in storage"));
         assert!(!root.join(SCRATCHPAD_FOLDER_NAME).exists());
         assert!(!root.join(".gitignore").exists());

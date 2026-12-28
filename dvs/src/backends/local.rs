@@ -205,8 +205,10 @@ impl LocalBackend {
             .append(true)
             .open(&audit_path)?;
         self.ensure_group_and_mode(&audit_path, self.audit_mode())?;
-        let json = serde_json::to_string(entry)?;
-        writeln!(file, "{}", json)?;
+        let mut line = serde_json::to_string(entry)?;
+        line.push('\n');
+        // A single write, so that other dvs processes cannot write in the middle of the line
+        file.write_all(line.as_bytes())?;
         Ok(())
     }
 
@@ -252,7 +254,11 @@ impl LocalBackend {
 
             // Always clean up the tmp file even if an error occurred
             let result: Result<u64> = (|| {
-                let stored_size = compression.compress(source, &tmp_path, on_bytes)?;
+                let (stored_size, copied_hash) =
+                    compression.compress(source, &tmp_path, on_bytes)?;
+                if copied_hash != hashes.get_blake3() {
+                    bail!("the file changed while it was being added");
+                }
                 if self.use_shared_blob_mode() {
                     self.ensure_group_and_mode(&tmp_path, SHARED_BLOB_MODE)?;
                 } else {
@@ -309,15 +315,6 @@ impl LocalBackend {
         Ok(self.hash_to_path(hash)?.is_file())
     }
 
-    pub fn remove(&self, hash: &Hashes) -> Result<()> {
-        let path = self.hash_to_path(hash)?;
-        if path.is_file() {
-            log::debug!("Removing {path:?} from storage");
-            fs::remove_file(path)?;
-        }
-        Ok(())
-    }
-
     /// An empty `files` slice returns the full audit log. See
     /// [`parse_audit_log`] for the filtering rules.
     ///
@@ -353,6 +350,10 @@ mod tests {
             blake3: hash.to_string(),
             md5: None,
         }
+    }
+
+    fn content_hash(content: &[u8]) -> Hashes {
+        test_hash(&blake3::hash(content).to_string())
     }
 
     #[test]
@@ -396,7 +397,7 @@ mod tests {
         let source = tmp.path().join("source.txt");
         fs::write(&source, b"test content").unwrap();
 
-        let hash = test_hash("d41d8cd98f00b204e9800998ecf8427e");
+        let hash = content_hash(b"test content");
         backend
             .store(StoreRequest::new_local(
                 &hash,
@@ -406,9 +407,26 @@ mod tests {
             ))
             .unwrap();
 
-        let stored = storage.join("d4").join("1d8cd98f00b204e9800998ecf8427e");
+        let stored = storage.join(&hash.blake3[..2]).join(&hash.blake3[2..]);
         assert!(stored.is_file());
         assert_eq!(fs::read(&stored).unwrap(), b"test content");
+    }
+
+    #[test]
+    fn store_refuses_content_that_does_not_match_the_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backend = LocalBackend::new(tmp.path().join("storage"), None).unwrap();
+        let source = tmp.path().join("a.txt");
+        fs::write(&source, b"modified").unwrap();
+        let hash = content_hash(b"original");
+
+        for compression in [Compression::None, Compression::Zstd] {
+            let path = project_path("a.txt");
+            let req = StoreRequest::new_local(&hash, &source, path, compression);
+            let err = backend.store(req).unwrap_err().to_string();
+            assert!(err.contains("changed while"), "unexpected error: {err}");
+            assert!(!backend.exists(&hash).unwrap());
+        }
     }
 
     #[test]
@@ -419,7 +437,7 @@ mod tests {
         backend.init(Compression::None).unwrap();
 
         // Store content via store()
-        let hash = test_hash("abc123def456789012345678901234ab");
+        let hash = content_hash(b"stored content");
         let source = tmp.path().join("source.txt");
         fs::write(&source, b"stored content").unwrap();
         backend
@@ -475,7 +493,7 @@ mod tests {
         let backend = LocalBackend::new(&storage, None).unwrap();
         backend.init(Compression::None).unwrap();
 
-        let hash = test_hash("abc123def456789012345678901234ab");
+        let hash = content_hash(b"content");
         assert!(!backend.exists(&hash).unwrap());
         let source = tmp.path().join("source.txt");
         fs::write(&source, b"content").unwrap();
@@ -488,32 +506,6 @@ mod tests {
             ))
             .unwrap();
         assert!(backend.exists(&hash).unwrap());
-    }
-
-    #[test]
-    fn remove_deletes_stored_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let storage = tmp.path().join("storage");
-        let backend = LocalBackend::new(&storage, None).unwrap();
-        backend.init(Compression::None).unwrap();
-
-        let hash = test_hash("abc123def456789012345678901234ab");
-        let source = tmp.path().join("source.txt");
-        fs::write(&source, b"content").unwrap();
-        backend
-            .store(StoreRequest::new_local(
-                &hash,
-                &source,
-                project_path("source.txt"),
-                Compression::None,
-            ))
-            .unwrap();
-        assert!(backend.exists(&hash).unwrap());
-
-        backend.remove(&hash).unwrap();
-        assert!(!backend.exists(&hash).unwrap());
-        // removing something that doesn't exist is a noop
-        backend.remove(&hash).unwrap();
     }
 
     #[test]
@@ -523,7 +515,7 @@ mod tests {
         let backend = LocalBackend::new(&storage, None).unwrap();
         backend.init(Compression::None).unwrap();
 
-        let hash = test_hash("abc123def456789012345678901234ab");
+        let hash = content_hash(b"content");
         let source = tmp.path().join("source.txt");
         fs::write(&source, b"content").unwrap();
         backend
@@ -535,7 +527,7 @@ mod tests {
             ))
             .unwrap();
 
-        let stored = storage.join("ab").join("c123def456789012345678901234ab");
+        let stored = storage.join(&hash.blake3[..2]).join(&hash.blake3[2..]);
         let perms = fs::metadata(&stored).unwrap().permissions();
         assert!(perms.readonly());
     }
@@ -709,7 +701,7 @@ mod tests {
         let storage_mode = fs::metadata(&storage).unwrap().permissions().mode();
         assert_eq!(storage_mode & 0o7777, SHARED_DIRECTORY_MODE);
 
-        let hash = test_hash("abc123def456789012345678901234ab");
+        let hash = content_hash(b"content");
         let source = tmp.path().join("source.txt");
         fs::write(&source, b"content").unwrap();
         backend
@@ -721,11 +713,11 @@ mod tests {
             ))
             .unwrap();
 
-        let prefix_dir = storage.join("ab");
+        let prefix_dir = storage.join(&hash.blake3[..2]);
         let prefix_mode = fs::metadata(&prefix_dir).unwrap().permissions().mode();
         assert_eq!(prefix_mode & 0o7777, SHARED_DIRECTORY_MODE);
 
-        let stored = prefix_dir.join("c123def456789012345678901234ab");
+        let stored = prefix_dir.join(&hash.blake3[2..]);
         let file_mode = fs::metadata(&stored).unwrap().permissions().mode();
         assert_eq!(file_mode & 0o777, SHARED_BLOB_MODE);
 

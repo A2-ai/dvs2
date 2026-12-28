@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -135,7 +136,7 @@ impl Pending {
         let Ok(file) = fs::File::open(paths.metadata_path(&self.relative_path)) else {
             return false;
         };
-        serde_json::from_reader::<_, FileMetadata>(file)
+        serde_json::from_reader::<_, FileMetadata>(BufReader::new(file))
             .is_ok_and(|existing| existing == self.metadata)
     }
 
@@ -700,6 +701,105 @@ mod tests {
         let tmp = tempfile::NamedTempFile::new().unwrap();
         fs::write(tmp.path(), content).unwrap();
         crate::Hashes::compute_from_path(tmp.path(), &[]).unwrap().0
+    }
+
+    fn record(paths: &DvsPaths, name: &str) -> FileMetadata {
+        serde_json::from_slice(&fs::read(paths.metadata_path(Path::new(name))).unwrap()).unwrap()
+    }
+
+    fn outcome(report: &AddReport) -> Outcome {
+        match &report.files[0].detail {
+            AddDetail::Success { outcome, .. } => *outcome,
+            other => panic!("not added: {other:?}"),
+        }
+    }
+
+    fn error_code(report: &AddReport) -> ErrorCode {
+        match &report.files[0].detail {
+            AddDetail::Error { code, .. } => *code,
+            other => panic!("not an error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn adding_twice_stores_once() {
+        let (_tmp, root, config, paths) = project();
+        let backend = config.backend();
+        create_file(&root, "a.txt", b"a");
+        let ctx = OperationContext::new();
+
+        assert_eq!(
+            outcome(&add(&["a.txt"], &paths, backend, &ctx)),
+            Outcome::Copied
+        );
+        assert_eq!(record(&paths, "a.txt").hashes, content_hashes(b"a"));
+        assert!(backend.exists(&content_hashes(b"a")).unwrap());
+
+        assert_eq!(
+            outcome(&add(&["a.txt"], &paths, backend, &ctx)),
+            Outcome::Present
+        );
+    }
+
+    #[test]
+    fn a_new_version_replaces_the_record_even_if_already_stored() {
+        let (_tmp, root, config, paths) = project();
+        let backend = config.backend();
+        let ctx = OperationContext::new();
+        create_file(&root, "a.txt", b"foo");
+        let b = create_file(&root, "b.txt", b"bar");
+        add(&["a.txt", "b.txt"], &paths, backend, &ctx);
+
+        fs::write(&b, b"foo").unwrap();
+        assert_eq!(
+            outcome(&add(&["b.txt"], &paths, backend, &ctx)),
+            Outcome::Copied
+        );
+
+        assert_eq!(record(&paths, "b.txt").hashes, content_hashes(b"foo"));
+        let permissions = |p: &Path| fs::metadata(p).unwrap().permissions();
+        let record_path = paths.metadata_path(Path::new("b.txt"));
+        assert_eq!(permissions(&record_path), permissions(&b));
+        let mut entries = fs::read_dir(record_path.parent().unwrap()).unwrap();
+        assert!(!entries.any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".tmp")));
+    }
+
+    #[test]
+    fn an_unreadable_record_is_bad_metadata() {
+        let (_tmp, root, config, paths) = project();
+        let backend = config.backend();
+        let ctx = OperationContext::new();
+        create_file(&root, "a.txt", b"a");
+        add(&["a.txt"], &paths, backend, &ctx);
+        let conflicted = "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> theirs\n";
+        fs::write(paths.metadata_path(Path::new("a.txt")), conflicted).unwrap();
+
+        let report = add(&["a.txt"], &paths, backend, &ctx);
+        assert_eq!(error_code(&report), ErrorCode::BadMetadata);
+    }
+
+    #[test]
+    fn a_file_that_changes_during_the_add_keeps_its_record() {
+        let (_tmp, root, config, paths) = project();
+        let backend = config.backend();
+        let file = create_file(&root, "a.txt", b"first");
+        add(&["a.txt"], &paths, backend, &OperationContext::new());
+
+        fs::write(&file, b"second").unwrap();
+        // Transfers start once everything is hashed
+        let edit = move |_: &Path, _: u64| {
+            fs::write(&file, b"third").unwrap();
+            FileProgress {
+                on_bytes: Box::new(|_| {}),
+                on_done: Box::new(|_| {}),
+            }
+        };
+        let ctx = OperationContext::new().with_observer(Arc::new(TransferObserver(edit)));
+        let report = add(&["a.txt"], &paths, backend, &ctx);
+
+        assert_eq!(error_code(&report), ErrorCode::OperationFailed);
+        assert_eq!(record(&paths, "a.txt").hashes, content_hashes(b"first"));
+        assert!(!backend.exists(&content_hashes(b"second")).unwrap());
     }
 
     #[test]

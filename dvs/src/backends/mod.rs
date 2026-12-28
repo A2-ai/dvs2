@@ -141,14 +141,6 @@ impl Backend {
         }
     }
 
-    /// Remove content by hash (for rollback). Best-effort, may silently fail.
-    pub fn remove(&self, hash: &Hashes) -> Result<()> {
-        match self {
-            Backend::Local(b) => b.remove(hash),
-            Backend::Server(s) => s.remove(hash),
-        }
-    }
-
     /// Read the whole audit file, filtered by the given file paths.
     /// If `files` is empty, return the full audit log.
     ///

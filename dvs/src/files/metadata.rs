@@ -1,13 +1,14 @@
+use std::io::{BufReader, Write};
 use std::path::Path;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{Error, ErrorCode};
 use crate::paths::ProjectPath;
-use crate::{Backend, Compression, DvsPaths, Hashes, Outcome, StoreRequest, StoreResult};
+use crate::{Backend, Compression, DvsPaths, Hashes, StoreRequest, StoreResult};
 
 /// The dvs metadata for a given file
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -67,17 +68,19 @@ impl FileMetadata {
         })
     }
 
-    /// Writes the metadata file, creating its directory if needed.
+    /// Writes the metadata file, creating its directory if needed. Readers never
+    /// see a partial one.
     pub fn write(&self, paths: &DvsPaths, relative_path: impl AsRef<Path>) -> Result<()> {
         let dvs_file_path = paths.metadata_path(relative_path.as_ref());
-        if let Some(parent) = dvs_file_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        let dir = dvs_file_path
+            .parent()
+            .expect("a metadata file is in the metadata folder");
+        fs::create_dir_all(dir)?;
         log::debug!("Writing metadata to {}", dvs_file_path.display());
-        fs::write(
-            &dvs_file_path,
-            serde_json::to_string_pretty(self).expect("valid json"),
-        )?;
+        // Not `tempfile_in`: that makes the file 0600, and others using this clone need to read it
+        let mut tmp = tempfile::Builder::new().make_in(dir, |p| fs::File::create_new(p))?;
+        tmp.write_all(&serde_json::to_vec_pretty(self).expect("valid json"))?;
+        tmp.persist(&dvs_file_path).map_err(|e| e.error)?;
         Ok(())
     }
 
@@ -104,8 +107,10 @@ impl FileMetadata {
 
         if dvs_file_exists && storage_exists {
             // we read the file anyway to make sure it's not 2 files having the same hash
-            let existing: FileMetadata = serde_json::from_reader(fs::File::open(&dvs_file_path)?)
-                .map_err(|e| {
+            let existing: FileMetadata = serde_json::from_reader(BufReader::new(fs::File::open(
+                &dvs_file_path,
+            )?))
+            .map_err(|e| {
                 Error::new(
                     ErrorCode::BadMetadata,
                     format!("cannot read {}: {e}", dvs_file_path.display()),
@@ -119,35 +124,7 @@ impl FileMetadata {
         Ok(false)
     }
 
-    /// Returns whether the file already existed in the dvs folder and therefore is an update
-    /// and what storage reported, if it stored anything.
-    /// Copies the source file to storage and saves metadata atomically (both succeed or neither).
-    pub fn save(
-        &mut self,
-        operation_id: Uuid,
-        source_file: impl AsRef<Path>,
-        backend: &Backend,
-        paths: &DvsPaths,
-        relative_path: impl AsRef<Path>,
-        on_bytes: Option<&(dyn Fn(u64) + Send + Sync)>,
-    ) -> Result<(Outcome, Option<StoreResult>)> {
-        if self.is_saved(backend, paths, relative_path.as_ref())? {
-            return Ok((Outcome::Present, None));
-        }
-
-        let stored = self.store_and_write(
-            operation_id,
-            source_file,
-            backend,
-            paths,
-            relative_path,
-            on_bytes,
-        )?;
-        Ok((Outcome::Copied, Some(stored)))
-    }
-
-    /// Stores the file then writes the metadata, atomically: either both succeed or
-    /// neither is left behind. Returns what storage reported.
+    /// Stores the file, then writes the metadata. Returns what storage reported.
     pub fn store_and_write(
         &mut self,
         operation_id: Uuid,
@@ -157,12 +134,10 @@ impl FileMetadata {
         relative_path: impl AsRef<Path>,
         on_bytes: Option<&(dyn Fn(u64) + Send + Sync)>,
     ) -> Result<StoreResult> {
-        let dvs_file_path = paths.metadata_path(relative_path.as_ref());
-
         // 1. Store file to backend. The backend records the add in its audit log
         // and dedups the blob internally if it is already present.
         let path = ProjectPath::from_path(relative_path.as_ref()).map_err(|e| anyhow!("{e}"))?;
-        let store_res = backend.store(StoreRequest {
+        let stored = backend.store(StoreRequest {
             hashes: &self.hashes,
             source: source_file.as_ref(),
             compression: self.compression,
@@ -170,77 +145,25 @@ impl FileMetadata {
             operation_id,
             message: self.message.as_deref(),
             on_bytes,
-        });
+        })?;
 
         // The server compresses with the project's setting, which may not be the one
         // we asked for
-        if let Ok(res) = &store_res {
-            self.compression = res.compression;
-        }
+        self.compression = stored.compression;
 
         // 2. Then metadata
-        let old_metadata_content = fs::read(&dvs_file_path).ok();
-        let metadata_res = self.write(paths, relative_path.as_ref());
-
-        match (store_res, metadata_res) {
-            (Ok(res), Ok(_)) => Ok(res),
-            (Err(e), Ok(_)) => {
-                log::warn!(
-                    "Storage failed, rolling back metadata for {}",
-                    relative_path.as_ref().display()
-                );
-                if let Some(old) = old_metadata_content {
-                    let _ = fs::write(&dvs_file_path, &old);
-                } else {
-                    let _ = fs::remove_file(&dvs_file_path);
-                }
-                Err(e)
-            }
-            (Ok(res), Err(_)) => {
-                log::warn!(
-                    "Metadata write failed, rolling back storage for {}",
-                    relative_path.as_ref().display()
-                );
-                if let Some(old) = old_metadata_content {
-                    let _ = fs::write(&dvs_file_path, &old);
-                } else {
-                    let _ = fs::remove_file(&dvs_file_path);
-                }
-                // Remove the blob only if this call actually created it
-                if res.created {
-                    let _ = backend.remove(&self.hashes);
-                }
-                bail!("Failed to write metadata file: {dvs_file_path:?}")
-            }
-            (Err(e), Err(_)) => {
-                log::warn!(
-                    "Both storage and metadata failed, rolling back for {}",
-                    relative_path.as_ref().display()
-                );
-                if let Some(old) = old_metadata_content {
-                    let _ = fs::write(&dvs_file_path, &old);
-                } else {
-                    let _ = fs::remove_file(&dvs_file_path);
-                }
-                bail!("Failed to write metadata file: {dvs_file_path:?}: {e}")
-            }
-        }
+        self.write(paths, relative_path.as_ref()).with_context(|| {
+            let path = paths.metadata_path(relative_path.as_ref());
+            format!("Failed to write metadata file: {path:?}")
+        })?;
+        Ok(stored)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{create_file, create_temp_git_repo, init_dvs_repo};
-
-    fn make_paths(root: &Path, config: &crate::config::Config) -> DvsPaths {
-        DvsPaths::new(
-            root.to_path_buf(),
-            root.to_path_buf(),
-            config.metadata_folder_name(),
-        )
-        .unwrap()
-    }
+    use crate::testutil::{create_file, create_temp_git_repo};
 
     #[test]
     fn file_metadata_from_file_creates_hashes_and_message() {
@@ -292,155 +215,5 @@ mod tests {
         let result =
             FileMetadata::from_file(tmp.path().join("nonexistent.txt"), Compression::Zstd, None);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn save_local_creates_storage_and_metadata() {
-        let (_tmp, root) = create_temp_git_repo();
-        let (config, dvs_dir) = init_dvs_repo(&root);
-        let backend = config.backend();
-        let paths = make_paths(&root, &config);
-        let file_path = create_file(&root, "data.bin", b"binary data");
-
-        let mut metadata = FileMetadata::from_file(&file_path, Compression::Zstd, None).unwrap();
-        let (outcome, stored_size) = metadata
-            .save(
-                Uuid::new_v4(),
-                &file_path,
-                backend,
-                &paths,
-                "data.bin",
-                None,
-            )
-            .unwrap();
-
-        assert_eq!(outcome, Outcome::Copied);
-        assert!(stored_size.is_some());
-        // Metadata file should exist
-        assert!(dvs_dir.join("data.bin.dvs").is_file());
-        assert!(backend.exists(&metadata.hashes).unwrap());
-    }
-
-    #[test]
-    fn save_reports_an_unreadable_record_as_bad_metadata() {
-        let (_tmp, root) = create_temp_git_repo();
-        let (config, dvs_dir) = init_dvs_repo(&root);
-        let backend = config.backend();
-        let paths = make_paths(&root, &config);
-        let file_path = create_file(&root, "data.bin", b"binary data");
-        let mut metadata = FileMetadata::from_file(&file_path, Compression::Zstd, None).unwrap();
-        metadata
-            .save(
-                Uuid::new_v4(),
-                &file_path,
-                backend,
-                &paths,
-                "data.bin",
-                None,
-            )
-            .unwrap();
-        let conflicted = "<<<<<<< HEAD\n{}\n=======\n{}\n>>>>>>> theirs\n";
-        fs::write(dvs_dir.join("data.bin.dvs"), conflicted).unwrap();
-
-        let error = metadata
-            .save(
-                Uuid::new_v4(),
-                &file_path,
-                backend,
-                &paths,
-                "data.bin",
-                None,
-            )
-            .unwrap_err();
-        assert_eq!(
-            crate::backend_error_code(&error),
-            Some(ErrorCode::BadMetadata)
-        );
-    }
-
-    #[test]
-    fn save_local_returns_present_when_already_stored() {
-        let (_tmp, root) = create_temp_git_repo();
-        let (config, _dvs_dir) = init_dvs_repo(&root);
-        let backend = config.backend();
-        let paths = make_paths(&root, &config);
-        let file_path = create_file(&root, "data.bin", b"binary data");
-
-        let mut metadata = FileMetadata::from_file(&file_path, Compression::Zstd, None).unwrap();
-        metadata
-            .save(
-                Uuid::new_v4(),
-                &file_path,
-                backend,
-                &paths,
-                "data.bin",
-                None,
-            )
-            .unwrap();
-
-        // Second save should return Present
-        let (outcome, stored_size) = metadata
-            .save(
-                Uuid::new_v4(),
-                &file_path,
-                backend,
-                &paths,
-                "data.bin",
-                None,
-            )
-            .unwrap();
-        assert_eq!(outcome, Outcome::Present);
-        assert!(stored_size.is_none());
-    }
-
-    #[test]
-    fn save_local_updates_metadata_when_content_matches_different_file() {
-        // - Add file A with content "foo" (hash H1)
-        // - Add file B with content "bar" (hash H2)
-        // - Change file B's content to "foo" (now hash H1)
-        // - Run `add` on B
-        // => B's metadata is updated to hash H1
-        let (_tmp, root) = create_temp_git_repo();
-        let (config, dvs_dir) = init_dvs_repo(&root);
-        let backend = config.backend();
-        let paths = make_paths(&root, &config);
-
-        // Add file A with content "foo" (hash H1)
-        let file_a = create_file(&root, "a.txt", b"foo");
-        let mut metadata_a = FileMetadata::from_file(&file_a, Compression::Zstd, None).unwrap();
-        metadata_a
-            .save(Uuid::new_v4(), &file_a, backend, &paths, "a.txt", None)
-            .unwrap();
-        let hash_h1 = metadata_a.hashes.blake3.clone();
-
-        // Add file B with content "bar" (hash H2)
-        let file_b = create_file(&root, "b.txt", b"bar");
-        let mut metadata_b = FileMetadata::from_file(&file_b, Compression::Zstd, None).unwrap();
-        metadata_b
-            .save(Uuid::new_v4(), &file_b, backend, &paths, "b.txt", None)
-            .unwrap();
-        let hash_h2 = metadata_b.hashes.blake3.clone();
-        assert_ne!(hash_h1, hash_h2);
-
-        // Change file B's content to "foo" (now hash H1)
-        fs::write(&file_b, b"foo").unwrap();
-
-        // Run add on B with new content
-        let mut metadata_b_new = FileMetadata::from_file(&file_b, Compression::Zstd, None).unwrap();
-        assert_eq!(metadata_b_new.hashes.blake3, hash_h1);
-
-        metadata_b_new
-            .save(Uuid::new_v4(), &file_b, backend, &paths, "b.txt", None)
-            .unwrap();
-
-        // Verify metadata was updated
-        let dvs_file = dvs_dir.join("b.txt.dvs");
-        let stored: FileMetadata =
-            serde_json::from_reader(fs::File::open(&dvs_file).unwrap()).unwrap();
-
-        assert_eq!(
-            stored.hashes.blake3, hash_h1,
-            "Metadata should be updated to new hash"
-        );
     }
 }

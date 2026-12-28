@@ -181,7 +181,11 @@ impl DvsPaths {
             .filter_map(|e| e.ok())
             .filter_map(|entry| {
                 let entry_path = entry.path();
-                if !entry_path.is_file() || entry_path.extension() != Some(OsStr::new("dvs")) {
+                let file_type = entry.file_type();
+                // Only stat symlinks: the listing has the type of the rest
+                let is_file =
+                    file_type.is_file() || (file_type.is_symlink() && entry_path.is_file());
+                if !is_file || entry_path.extension() != Some(OsStr::new("dvs")) {
                     return None;
                 }
                 entry_path
@@ -428,6 +432,27 @@ impl<'de> Deserialize<'de> for ProjectPath {
 mod tests {
     use super::*;
     use crate::testutil::{create_temp_git_repo, init_dvs_repo};
+
+    #[cfg(unix)]
+    #[test]
+    fn tracked_paths_are_files_or_symlinks_to_files() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let records = root.join(".dvs");
+        std::fs::create_dir_all(records.join("dir.dvs")).unwrap();
+        std::fs::write(records.join("file.dvs"), "").unwrap();
+        symlink("file.dvs", records.join("link.dvs")).unwrap();
+        symlink("missing", records.join("broken.dvs")).unwrap();
+        // Opening one blocks until something writes to it
+        nix::unistd::mkfifo(&records.join("pipe.dvs"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+
+        let paths = DvsPaths::new(root.to_path_buf(), root.to_path_buf(), ".dvs").unwrap();
+        let mut tracked = paths.tracked_paths();
+        tracked.sort();
+        assert_eq!(tracked, [Path::new("file"), Path::new("link")]);
+    }
 
     #[test]
     fn metadata_path_returns_dvs_file_path() {

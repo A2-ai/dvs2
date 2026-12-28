@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Local storage: a file that changes while `dvs add` runs fails with an error. Its new content was stored under the hash of its old content, and neither version could be restored.
+
 ## 0.6.0
 
 - Add `dvs fetch` to fetch a file at a given hash

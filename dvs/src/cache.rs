@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
@@ -9,8 +9,6 @@ use fs_err as fs;
 
 #[cfg(feature = "cache")]
 use crate::gitignore::add_to_gitignore;
-#[cfg(feature = "cache")]
-use anyhow::bail;
 #[cfg(feature = "cache")]
 use rusqlite::Connection;
 
@@ -28,14 +26,17 @@ pub struct FileStat {
 
 impl FileStat {
     pub fn from_path(path: &Path) -> Result<Self> {
-        let meta = fs::metadata(path)?;
+        Self::from_metadata(&fs::metadata(path)?)
+    }
+
+    pub fn from_metadata(meta: &std::fs::Metadata) -> Result<Self> {
         let mtime = meta
             .modified()?
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         Ok(Self {
             mtime_ns: mtime.as_nanos() as i64,
-            ctime_ns: ctime_ns(&meta),
+            ctime_ns: ctime_ns(meta),
             size: meta.len(),
         })
     }
@@ -52,6 +53,13 @@ fn ctime_ns(meta: &std::fs::Metadata) -> i64 {
 #[cfg(not(unix))]
 fn ctime_ns(_meta: &std::fs::Metadata) -> i64 {
     0
+}
+
+/// The hashes only hold while the file still has that stat.
+#[derive(Debug, Default)]
+pub(crate) struct CachedFile {
+    pub hashes: Option<(FileStat, Hashes)>,
+    pub baseline: Option<(String, u64)>,
 }
 
 /// SQLite-backed hash cache.
@@ -79,7 +87,9 @@ impl HashCache {
         // recreate the table rather than migrate it.
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if version != SCHEMA_VERSION {
-            conn.execute_batch("DROP TABLE IF EXISTS hash_cache;")?;
+            conn.execute_batch(&format!(
+                "DROP TABLE IF EXISTS hash_cache; PRAGMA user_version = {SCHEMA_VERSION};"
+            ))?;
         }
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS hash_cache (
@@ -104,7 +114,6 @@ impl HashCache {
                  size    INTEGER NOT NULL
              );",
         )?;
-        conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(Self { conn })
     }
 
@@ -133,24 +142,49 @@ impl HashCache {
     }
 
     pub fn lookup(&self, relative_path: &str, stat: &FileStat) -> Result<Option<Hashes>> {
+        let cached = self.hashes(relative_path)?;
+        Ok(cached.filter(|(s, _)| s == stat).map(|(_, hashes)| hashes))
+    }
+
+    /// The last known hashes, and the stat the file had then.
+    fn hashes(&self, relative_path: &str) -> Result<Option<(FileStat, Hashes)>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT blake3, md5 FROM hash_cache \
-             WHERE path = ?1 AND mtime_ns = ?2 AND ctime_ns = ?3 AND size = ?4",
+            "SELECT mtime_ns, ctime_ns, size, blake3, md5 FROM hash_cache WHERE path = ?1",
         )?;
-        let mut rows = stmt.query(rusqlite::params![
-            relative_path,
-            stat.mtime_ns,
-            stat.ctime_ns,
-            stat.size as i64,
-        ])?;
-        match rows.next()? {
-            Some(row) => {
-                let blake3: String = row.get(0)?;
-                let md5: Option<String> = row.get(1)?;
-                Ok(Some(Hashes { blake3, md5 }))
+        let mut rows = stmt.query([relative_path])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let stat = FileStat {
+            mtime_ns: row.get(0)?,
+            ctime_ns: row.get(1)?,
+            size: row.get::<_, i64>(2)? as u64,
+        };
+        let hashes = Hashes {
+            blake3: row.get(3)?,
+            md5: row.get(4)?,
+        };
+        Ok(Some((stat, hashes)))
+    }
+
+    /// In one transaction: otherwise every query locks the DB and stats its journals.
+    /// A failed query reads as nothing cached for that file.
+    fn load(&self, paths: &[PathBuf]) -> Result<Vec<CachedFile>> {
+        let _tx = self.conn.unchecked_transaction()?;
+        let load_one = |path: &PathBuf| {
+            let path = path.to_string_lossy();
+            CachedFile {
+                hashes: self.hashes(&path).unwrap_or_else(|e| {
+                    log::warn!("Cache lookup failed for {path}: {e}");
+                    None
+                }),
+                baseline: self.baseline(&path).unwrap_or_else(|e| {
+                    log::warn!("Baseline lookup failed for {path}: {e}");
+                    None
+                }),
             }
-            None => Ok(None),
-        }
+        };
+        Ok(paths.iter().map(load_one).collect())
     }
 
     pub fn insert(&self, relative_path: &str, stat: &FileStat, hashes: &Hashes) -> Result<()> {
@@ -183,6 +217,10 @@ impl HashCache {
         Ok(None)
     }
 
+    fn load(&self, _paths: &[PathBuf]) -> Result<Vec<CachedFile>> {
+        Ok(Vec::new())
+    }
+
     pub fn insert(&self, _relative_path: &str, _stat: &FileStat, _hashes: &Hashes) -> Result<()> {
         Ok(())
     }
@@ -210,6 +248,18 @@ pub(crate) fn baseline_for(
             None
         }
     }
+}
+
+/// What the cache has on each of `paths`, in the same order. Any failure reads
+/// as nothing cached.
+pub(crate) fn load_cached(cache: Option<&Mutex<HashCache>>, paths: &[PathBuf]) -> Vec<CachedFile> {
+    let loaded = cache.map_or(Ok(Vec::new()), |mtx| mtx.lock().unwrap().load(paths));
+    let mut files = loaded.unwrap_or_else(|e| {
+        log::warn!("Cache load failed: {e}");
+        Vec::new()
+    });
+    files.resize_with(paths.len(), CachedFile::default);
+    files
 }
 
 /// Record that dvs wrote or added exactly these bytes at `relative_path`.
@@ -269,9 +319,18 @@ pub fn hashes_for_file(
     Ok((hashes, size))
 }
 
-/// Try to open the hash cache, handling corruption gracefully.
+#[cfg(feature = "cache")]
+fn is_corrupt(error: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let code = error
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(|e| e.sqlite_error_code());
+    matches!(code, Some(DatabaseCorrupt | NotADatabase))
+}
+
+/// Open the hash cache, recreating the DB if it is corrupt. Any other failure
+/// (eg busy or not writable) leaves it alone: it holds the baselines.
 ///
-/// On failure, deletes the DB files and retries once.
 /// Also ensures the cache directory is gitignored.
 #[cfg(feature = "cache")]
 pub fn open_cache(paths: &DvsPaths) -> Result<HashCache> {
@@ -280,15 +339,12 @@ pub fn open_cache(paths: &DvsPaths) -> Result<HashCache> {
     let is_new = !cache_dir.exists();
 
     let cache = match HashCache::open(&db_path) {
-        Ok(cache) => cache,
-        Err(e) => {
-            log::warn!("Failed to open hash cache: {e}; deleting and retrying");
-            fs::remove_dir_all(&cache_dir)?;
-            match HashCache::open(&db_path) {
-                Ok(cache) => cache,
-                Err(e) => bail!("Failed to open hash cache: {e}"),
-            }
+        Err(e) if is_corrupt(&e) => {
+            log::warn!("The hash cache is corrupt: {e}; recreating it");
+            fs::remove_file(&db_path)?;
+            HashCache::open(&db_path)?
         }
+        opened => opened?,
     };
 
     if is_new {
@@ -408,6 +464,49 @@ mod tests {
 
         let result = cache.lookup("file.txt", &stat).unwrap();
         assert_eq!(result, Some(hashes2));
+    }
+
+    /// A cache with a baseline for `a.txt`, and the path of its DB.
+    fn project_cache() -> (TempDir, DvsPaths, PathBuf) {
+        let (tmp, root) = crate::testutil::create_temp_git_repo();
+        let paths = DvsPaths::new(root.clone(), root, ".dvs").unwrap();
+        let cache = open_cache(&paths).unwrap();
+        cache.set_baseline("a.txt", "abc", 1).unwrap();
+        let db_path = paths.cache_folder().join("dvs.db");
+        (tmp, paths, db_path)
+    }
+
+    #[test]
+    fn a_corrupt_db_is_recreated_and_nothing_else_is_deleted() {
+        let (_tmp, paths, db_path) = project_cache();
+        // The record of a tracked file in a folder named .cache
+        let record = paths.metadata_path(Path::new(".cache/x.csv"));
+        fs::write(&record, "record").unwrap();
+
+        for corrupt in [&b"not a database"[..], &fs::read(&db_path).unwrap()[..4096]] {
+            fs::write(&db_path, corrupt).unwrap();
+            let cache = open_cache(&paths).unwrap();
+            assert_eq!(cache.baseline("a.txt").unwrap(), None);
+        }
+        assert!(record.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_db_that_cannot_be_opened_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_tmp, paths, db_path) = project_cache();
+        let set_mode = |mode| {
+            fs::set_permissions(&db_path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o000);
+        // Root can still open it
+        let _ = open_cache(&paths);
+
+        set_mode(0o600);
+        let cache = open_cache(&paths).unwrap();
+        assert!(cache.baseline("a.txt").unwrap().is_some());
     }
 
     #[test]
