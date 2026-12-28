@@ -205,8 +205,10 @@ impl LocalBackend {
             .append(true)
             .open(&audit_path)?;
         self.ensure_group_and_mode(&audit_path, self.audit_mode())?;
-        let json = serde_json::to_string(entry)?;
-        writeln!(file, "{}", json)?;
+        let mut line = serde_json::to_string(entry)?;
+        line.push('\n');
+        // A single write, so that other dvs processes cannot write in the middle of the line
+        file.write_all(line.as_bytes())?;
         Ok(())
     }
 
