@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -135,7 +136,7 @@ impl Pending {
         let Ok(file) = fs::File::open(paths.metadata_path(&self.relative_path)) else {
             return false;
         };
-        serde_json::from_reader::<_, FileMetadata>(file)
+        serde_json::from_reader::<_, FileMetadata>(BufReader::new(file))
             .is_ok_and(|existing| existing == self.metadata)
     }
 

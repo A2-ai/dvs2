@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{BufReader, Write};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -107,8 +107,10 @@ impl FileMetadata {
 
         if dvs_file_exists && storage_exists {
             // we read the file anyway to make sure it's not 2 files having the same hash
-            let existing: FileMetadata = serde_json::from_reader(fs::File::open(&dvs_file_path)?)
-                .map_err(|e| {
+            let existing: FileMetadata = serde_json::from_reader(BufReader::new(fs::File::open(
+                &dvs_file_path,
+            )?))
+            .map_err(|e| {
                 Error::new(
                     ErrorCode::BadMetadata,
                     format!("cannot read {}: {e}", dvs_file_path.display()),

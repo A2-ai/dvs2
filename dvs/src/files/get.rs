@@ -7,7 +7,7 @@
 //! `on_conflict` policy. Remote and runtime problems are per file and never stop
 //! the rest of the batch.
 
-use std::io;
+use std::io::{self, BufReader};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -636,7 +636,7 @@ fn plan_file(
     let metadata_path = paths.metadata_path(relative_path);
     let metadata: FileMetadata = match fs::File::open(&metadata_path)
         .map_err(anyhow::Error::from)
-        .and_then(|f| serde_json::from_reader(f).map_err(anyhow::Error::from))
+        .and_then(|f| serde_json::from_reader(BufReader::new(f)).map_err(anyhow::Error::from))
     {
         Ok(m) => m,
         Err(e) => {

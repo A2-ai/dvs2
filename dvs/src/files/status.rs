@@ -1,5 +1,5 @@
 //! Local facts for machine-readable status, using cached hashes when available.
-use crate::cache::{self, FileStat};
+use crate::cache::{self, CachedFile, FileStat};
 use crate::operation::{FileRow, Hashing, OperationContext, OperationPlan, OperationRow, RowState};
 use crate::{DvsPaths, ErrorCode, FileMetadata, Hashes, PathFilter, Status};
 use anyhow::Result;
@@ -7,6 +7,7 @@ use fs_err as fs;
 use rayon::prelude::*;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -151,15 +152,17 @@ fn inspect_all(
         files_to_transfer: 0,
         bytes_to_transfer: 0,
     });
+    let cached = cache::load_cached(cache.as_ref(), &entries);
     let hashing = Hashing::new(observer);
     let mut results = pool.install(|| {
         entries
             .into_par_iter()
-            .map(|path| {
+            .zip(cached)
+            .map(|(path, cached)| {
                 let row = if ctx.is_cancelled() {
                     cancelled_row(path)
                 } else {
-                    inspect_path(path, paths, &cache, &hashing)
+                    inspect_path(path, paths, &cache, cached, &hashing)
                 };
                 observer.file_finished(FileRow::Status(&row));
                 row
@@ -219,6 +222,7 @@ fn inspect_path(
     path: PathBuf,
     paths: &DvsPaths,
     cache: &Option<Mutex<cache::HashCache>>,
+    cached: CachedFile,
     hashing: &Hashing<'_>,
 ) -> StatusFacts {
     let mut row = StatusFacts {
@@ -237,51 +241,48 @@ fn inspect_path(
     };
     let facts = (|| -> Result<()> {
         row.code = Some(ErrorCode::BadMetadata);
-        row.metadata = Some(serde_json::from_reader(fs::File::open(
+        row.metadata = Some(serde_json::from_reader(BufReader::new(fs::File::open(
             paths.metadata_path(&path),
-        )?)?);
+        )?))?);
         row.code = Some(ErrorCode::IoError);
         let key = path.to_string_lossy();
-        row.baseline = cache
-            .as_ref()
-            .and_then(|c| c.lock().ok()?.baseline(&key).ok().flatten())
+        row.baseline = cached
+            .baseline
             .map(|(blake3, size)| Baseline { blake3, size });
         let full = paths.file_path(&path);
         // Never hash a symlink or traverse a symlinked parent outside the project.
         let mut component = paths.repo_root().to_path_buf();
+        let mut meta = None;
         for part in path.components() {
             component.push(part.as_os_str());
             match fs::symlink_metadata(&component) {
                 Ok(meta) if meta.file_type().is_symlink() => {
                     anyhow::bail!("working path contains a symlink")
                 }
-                Ok(_) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Ok(m) => meta = Some(m),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    meta = None;
+                    break;
+                }
                 Err(e) => return Err(e.into()),
             }
         }
-        let stat = match FileStat::from_path(&full) {
-            Ok(stat) => stat,
-            Err(e)
-                if e.downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                row.status = Some(Status::Absent);
-                row.working.state = "absent";
-                return Ok(());
-            }
-            Err(e) => return Err(e),
+        let Some(meta) = meta else {
+            row.status = Some(Status::Absent);
+            row.working.state = "absent";
+            return Ok(());
         };
-        anyhow::ensure!(full.is_file(), "working path is not a regular file");
+        let stat = FileStat::from_metadata(&meta)?;
+        anyhow::ensure!(meta.is_file(), "working path is not a regular file");
         row.working.size = Some(stat.size);
         // Hashing starts here: a cache lookup counts, while
         // absent and failed rows never start hashing.
         hashing.begin();
-        let hit = cache
-            .as_ref()
-            .and_then(|c| c.lock().ok()?.lookup(&key, &stat).ok().flatten());
+        let hit = cached
+            .hashes
+            .filter(|(cached_stat, _)| *cached_stat == stat);
         let (hashes, size, source) = match hit {
-            Some(hashes) => (hashes, stat.size, "cache"),
+            Some((_, hashes)) => (hashes, stat.size, "cache"),
             None => {
                 let (hashes, size) = cache::hashes_for_file(&full, &key, cache.as_ref())?;
                 (hashes, size, "computed")
