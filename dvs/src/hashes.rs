@@ -68,7 +68,6 @@ impl Hashes {
     }
 }
 
-/// Wraps a `Read` and hashes (blake3) the bytes that go through it.
 pub(crate) struct HashingReader<R> {
     inner: R,
     hasher: blake3::Hasher,
@@ -82,7 +81,6 @@ impl<R: Read> HashingReader<R> {
         }
     }
 
-    /// The hash of everything read so far.
     pub(crate) fn blake3(&self) -> String {
         self.hasher.finalize().to_string()
     }

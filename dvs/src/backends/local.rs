@@ -256,7 +256,6 @@ impl LocalBackend {
             let result: Result<u64> = (|| {
                 let (stored_size, copied_hash) =
                     compression.compress(source, &tmp_path, on_bytes)?;
-                // The file may have changed since it was hashed
                 if copied_hash != hashes.get_blake3() {
                     bail!("the file changed while it was being added");
                 }
@@ -314,15 +313,6 @@ impl LocalBackend {
 
     pub fn exists(&self, hash: &Hashes) -> Result<bool> {
         Ok(self.hash_to_path(hash)?.is_file())
-    }
-
-    pub fn remove(&self, hash: &Hashes) -> Result<()> {
-        let path = self.hash_to_path(hash)?;
-        if path.is_file() {
-            log::debug!("Removing {path:?} from storage");
-            fs::remove_file(path)?;
-        }
-        Ok(())
     }
 
     /// An empty `files` slice returns the full audit log. See
@@ -516,32 +506,6 @@ mod tests {
             ))
             .unwrap();
         assert!(backend.exists(&hash).unwrap());
-    }
-
-    #[test]
-    fn remove_deletes_stored_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let storage = tmp.path().join("storage");
-        let backend = LocalBackend::new(&storage, None).unwrap();
-        backend.init(Compression::None).unwrap();
-
-        let hash = content_hash(b"content");
-        let source = tmp.path().join("source.txt");
-        fs::write(&source, b"content").unwrap();
-        backend
-            .store(StoreRequest::new_local(
-                &hash,
-                &source,
-                project_path("source.txt"),
-                Compression::None,
-            ))
-            .unwrap();
-        assert!(backend.exists(&hash).unwrap());
-
-        backend.remove(&hash).unwrap();
-        assert!(!backend.exists(&hash).unwrap());
-        // removing something that doesn't exist is a noop
-        backend.remove(&hash).unwrap();
     }
 
     #[test]

@@ -399,8 +399,8 @@ Each file in an `add` result reports an outcome:
 
 Symlinks are resolved before adding. If an explicitly named path resolves to a location outside the project root, it is rejected and the batch refused. When a directory is expanded by a glob, a matched file whose symlink target resolves outside the project root is skipped with a warning rather than aborting the batch.
 
-Each `add` operation is atomic: the storage write and metadata update either both succeed or both roll back. A
-failure writing to storage will not leave behind a partial metadata file, and vice versa.
+A file is written to storage first and its metadata file is then replaced atomically. A failure writing to storage leaves
+the metadata file as it was. A failure writing the metadata file leaves the content in storage, where it is harmless.
 
 #### CLI
 

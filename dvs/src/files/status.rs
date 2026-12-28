@@ -318,7 +318,6 @@ mod tests {
     use crate::operation::OperationObserver;
     use crate::testutil::{create_file, create_temp_git_repo, init_dvs_repo};
     use std::sync::mpsc;
-    use uuid::Uuid;
     fn fixture() -> (tempfile::TempDir, DvsPaths) {
         let (temp, root) = create_temp_git_repo();
         let (config, _) = init_dvs_repo(&root);
@@ -494,14 +493,13 @@ mod tests {
         let paths =
             DvsPaths::new(root.clone(), root.clone(), config.metadata_folder_name()).unwrap();
 
-        for name in ["a.txt", "dir1/b.txt", "dir1/sub/c.txt", "dir2/d.txt"] {
-            let file_path = create_file(&root, name, name.as_bytes());
-            let mut metadata =
-                FileMetadata::from_file(&file_path, Compression::Zstd, None).unwrap();
-            metadata
-                .save(Uuid::new_v4(), &file_path, backend, &paths, name, None)
-                .unwrap();
+        let names = ["a.txt", "dir1/b.txt", "dir1/sub/c.txt", "dir2/d.txt"];
+        for name in names {
+            create_file(&root, name, name.as_bytes());
         }
+        let files = names.iter().map(PathBuf::from).collect();
+        let ctx = OperationContext::new();
+        crate::add_files(files, &paths, backend, None, Compression::Zstd, false, &ctx).unwrap();
         (tmp, paths)
     }
 

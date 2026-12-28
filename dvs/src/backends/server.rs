@@ -483,11 +483,6 @@ impl ServerBackend {
         }
     }
 
-    pub fn remove(&self, _: &Hashes) -> anyhow::Result<()> {
-        // We don't rollback with the server
-        Ok(())
-    }
-
     /// The server sends the entries newest first, by upload time.
     pub fn get_audit_entries(&self, files: &[PathBuf]) -> anyhow::Result<Vec<AuditEntry>> {
         let url = self.history_url()?;
